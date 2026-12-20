@@ -50,7 +50,7 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | Data | First season | Notes |
 |---|---|---|
 | Games, scores, spread, total | 1999 | 2026 is in progress |
-| Play-by-play, EPA, run direction, weekly stats | 1999 | Three played games have no plays (`GAMES_WITHOUT_PLAYS`) |
+| Play-by-play, EPA, run direction, weekly stats | 1999 | Three played games (`GAMES_WITHOUT_PLAYS`) have no plays and no weekly statistics, so the six teams' and their players' 1999 or 2000 totals are a game short |
 | Moneyline | 2006 | Partial until 2010 |
 | Air yards, pass location, CPOE | 2006 | |
 | Targeted receiver on incomplete passes | 1999–2002, 2009+ | Missing 2003–2008 |
@@ -87,8 +87,26 @@ equals `pff_id` (99.6% of PFF rows find a player).
   are not otherwise verified: from 2006, six games' listed time differs from the first play's
   timestamp by over 90 minutes and is left as published.
 * A tie (16) or an unplayed game has a NULL `home_win`. Neutral sites are flagged.
-* What a season cannot supply is NULL, never 0: targets, target share, receiving air yards and the
-  statistics built on them in 2003–2008; air yards and CPOE before 2006.
+* What a season cannot supply is NULL, never 0: targets, target share, receiving air yards,
+  receiving EPA and the statistics built on them in 2003–2008; air yards and CPOE before 2006.
+* `silver.player_game` has a row for every game with a statistic line of a QB, RB, WR or TE, or of
+  any other player who recorded an offensive play (a lateral, a fake, a conversion) and, from
+  2013, for QB, RB, WR and TE who took an offensive snap without one (`has_stat_line` is false:
+  counts 0, EPA and ratios NULL). Before 2013 a game in which he recorded nothing is not counted.
+* Four plays lack a player id in the source, so a team total counts them and no player's line does.
+  `src/warehouse/corrections.py` adds them to `silver.player_game` (and so to gold); bronze is
+  unchanged, and `source_ppr_points` stays the source's figure:
+
+  | Game | Added |
+  |---|---|
+  | 2001 week 11, MIA | Fiedler: a 42-yard completion |
+  | 2001 week 14, GB | Favre: a sack for −5 yards and a lost fumble |
+  | 2001 week 16, PIT | Josh Miller: a botched snap, one run and a lost fumble |
+  | 2012 week 6, DAL | Bryant: two catches, 11 yards |
+
+  Fiedler's, Favre's and Bryant's season totals then equal the published ones; Miller's run and
+  fumble are on NFL.com. `silver.plays` still has no id for these plays, so panels built from it omit
+  them, as do the source's air-yard figures.
 * Betting lines (`silver.game_lines`) and observed weather (`silver.game_weather`) are kept apart
   from `silver.games`.
 
@@ -97,8 +115,8 @@ equals `pff_id` (99.6% of PFF rows find a player).
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
 
-**Qualification**, per team game of the season: QB 14 pass attempts, RB 6.25 carries, WR and TE
-1.875 receptions.
+**Qualification**, per game his team had played (the last team, if traded): QB 14 pass attempts,
+RB 6.25 carries, WR and TE 1.875 receptions.
 
 **Percentile** = `100 × (below + equal/2) / qualified players` of the same role and season, limited
 to 1–100 and reversed where lower is better. Unqualified players are ranked against the same pool
@@ -107,19 +125,38 @@ and shown faded. A statistic the player has no value for has no row.
 | Statistic | Definition |
 |---|---|
 | Passer rating | The NFL formula |
+| Games, snap share, PPR per game | Every game he played (see §5); before 2013, games with a statistic line |
 | Target share, air yards share | The player's targets (air yards) over his team's, in the games he played |
 | EPA per dropback, success rate, CPOE | Play-by-play, two-point tries left out |
 | Explosive run % | Carries of 10 yards or more |
-| Pressured % | PFR times pressured over play-by-play dropbacks (2018+) |
+| Pressured % | PFR times pressured over play-by-play dropbacks in the same games (2018+); NULL if the sources disagree |
 | Snap share | Mean of his per-game share of offensive snaps (2013+) |
 | Time to throw, separation, rush yards over expected | Next Gen Stats season rows (qualifiers only) |
+
+**Receiving yards.** Gold uses the weekly statistics, which credit every player who takes a lateral.
+The play-by-play names one lateral receiver per play, so yards summed by `receiver_player_id` differ
+from the weekly statistics in 348 player-games: `bronze.nfl_plays.lateral_receiving_yards` closes 257,
+and the other 91 are on plays with more than one lateral or pass-back. `silver.plays` has no lateral
+columns.
+
+**Team totals.** `silver.team_game` is the source's team figure. Players add up to it in every
+offensive count the build checks, except these:
+
+* IND, 2003 week 4: a kneel-down is a team carry (−1 yard), credited to no player.
+* Four 2009 team-games: spikes and throwaways count as team targets (6 in all).
+* Not compared: penalties (many are called on the team, not a player), defensive sacks, fumble
+  recoveries and return yardage, air yards and EPA.
+
+In four team-games (SEA 2003 week 8, TB 2003 week 9, CAR 2007 week 13, IND 2022 week 16) passing and
+receiving yards differ; team and player figures agree with each other there, and the play-by-play
+shows laterals in the first three. They are left as published.
 
 **PPR** (`ppr_v2`, `src/players/scoring.py`): 0.04 per passing yard, 4 per passing TD, −2 per
 interception, 0.1 per rushing or receiving yard, 6 per rushing or receiving TD, 1 per reception,
 −2 per fumble lost, 2 per two-point conversion, 6 per fumble-recovery TD by QB, RB, WR or TE.
 
-The player page's panels (map, situations, game log and so on) include playoff games and say so
-under each panel. The card above them is regular season only.
+The card, Career grid and Similar players are regular season only. The other player-page panels
+include playoff games, and each panel says which it is.
 
 ## 7. Leakage notes for modelling
 
@@ -141,6 +178,21 @@ page reads them. The build fails if a column has no definition. A player page is
 three directions for a pass, so the maps are grids, not field charts. Defence, kickers and linemen
 have no cards.
 
+The Explorer holds at most 40 million values at once, so **Rows** on a long table shows the columns
+that fit (27 of `nfl_plays`' 372, leaving room for filters); choose others under “Columns” or query the
+table on the Data tab.
+Columns already read are kept for reuse up to the same limit, and the charts on the board share one such
+limit: cards are taken in name order, and one that would pass it says to hide another. The default text size is 110%.
+
+A change to a saved query or chart is queued in the browser until the local store takes it; while it
+cannot (server stopped, store over 5 MB) the page says so. Where two ports change the same name, the
+last change to reach the store wins, except that hiding a chart changes only whether it shows and a
+deletion removes only the version that was deleted (a newer one saved elsewhere, unseen, stays). An
+address visiting the store for the first time keeps both of two items under one name and numbers its
+own “(2)”, unless its queued change was made on the store's own version. Two addresses (another port,
+`localhost` as against `127.0.0.1`, another browser) writing within the same fraction of a second can
+still drop one of the two changes; tabs of one address cannot.
+
 The snapshot and page are local. Nothing is hosted and nothing runs on a schedule.
 
 ## 9. Checks
@@ -153,6 +205,6 @@ python3 -m src.warehouse.warehouse --check       # stale tables
 python3 -m src.warehouse.warehouse --validate    # tables present, documented and unique
 ```
 
-Quality gates run inside each build and roll it back on failure: games per season, no duplicate
-keys, play-by-play final scores match the schedule, team statistics match the sum of players (at
-most 5 exceptions), and eight well-known season totals are reproduced.
+Quality gates run inside each build and roll it back on failure: games per finished season, no duplicate
+keys, play-by-play final scores match the schedule, team statistics match the sum of players (only
+the differences listed in §6 are allowed), and eleven well-known season totals are reproduced.

@@ -46,12 +46,14 @@ GAMES_PER_SEASON_SQL: Final[str] = f"""
             ELSE 285 END AS games
         FROM (SELECT DISTINCT season FROM bronze.nfl_games)
     ), actual AS (
-        SELECT season, count(*) AS games, count(home_score) AS played
+        SELECT season, count(*) AS games,
+               count(home_score) FILTER (WHERE game_type = 'SB') AS super_bowls
         FROM bronze.nfl_games WHERE season >= {FIRST_SEASON} GROUP BY season
     )
     SELECT count(*) FROM actual JOIN expected USING (season)
-    -- a season in progress has no playoff games scheduled yet
-    WHERE actual.games <> expected.games AND actual.played = actual.games
+    -- playoff rounds are listed as they are set, so only a finished season has its full count
+    WHERE actual.games <> expected.games
+      AND (actual.super_bowls > 0 OR actual.season < (SELECT max(season) FROM actual))
 """
 """Completed seasons whose game count is not the league's."""
 

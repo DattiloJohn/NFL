@@ -155,9 +155,12 @@ def player_season_select() -> SqlText:
     return f"""
         WITH box AS (
             SELECT season, player_id,
-                   arg_max(player_name, week) AS player_name,
-                   arg_max(position, week) AS position,
-                   arg_max(position_group, week) AS role,
+                   coalesce(arg_max(player_name, week) FILTER (WHERE has_stat_line),
+                            arg_max(player_name, week)) AS player_name,
+                   coalesce(arg_max(position, week) FILTER (WHERE has_stat_line),
+                            arg_max(position, week)) AS position,
+                   coalesce(arg_max(position_group, week) FILTER (WHERE has_stat_line),
+                            arg_max(position_group, week)) AS role,
                    arg_max(team, week) AS team,
                    count(*) AS games,
                    sum(completions)::BIGINT AS completions, sum(attempts)::BIGINT AS attempts,
@@ -230,19 +233,26 @@ def player_season_select() -> SqlText:
                    rush_yards_over_expected_per_att AS ryoe_per_carry
             FROM bronze.nfl_ngs_rushing WHERE week = 0 AND season_type = 'REG'
         ), pressures AS (
-            SELECT charted.season, players.player_id, sum(charted.times_pressured) AS pressured
+            -- pressures and dropbacks over the same games: Pro Football Reference can lag a game
+            SELECT charted.season, players.player_id, sum(charted.times_pressured) AS pressured,
+                   sum(played.dropbacks) AS charted_dropbacks
             FROM bronze.nfl_pfr_week_pass AS charted
             JOIN (
                 SELECT pfr_id, min(player_id) AS player_id FROM silver.players
                 WHERE pfr_id IS NOT NULL GROUP BY pfr_id
             ) AS players ON players.pfr_id = charted.pfr_player_id
+            JOIN (
+                SELECT game_id, coalesce(passer_player_id, rusher_player_id) AS player_id,
+                       count(*) AS dropbacks
+                FROM scrimmage WHERE qb_dropback = 1
+                GROUP BY ALL
+            ) AS played
+              ON played.game_id = charted.game_id AND played.player_id = players.player_id
             WHERE charted.game_type = 'REG'
             GROUP BY ALL
         ), season_length AS (
-            SELECT season, max(games) AS season_games FROM (
-                SELECT season, team, count(*) AS games FROM silver.team_game
-                WHERE game_type = 'REG' GROUP BY season, team
-            ) GROUP BY season
+            SELECT season, team, count(*) AS season_games FROM silver.team_game
+            WHERE game_type = 'REG' GROUP BY season, team
         )
         SELECT
             box.* EXCLUDE (snap_share_fraction),
@@ -254,7 +264,9 @@ def player_season_select() -> SqlText:
             {_passer_rating_sql()} AS passer_rating,
             {_ratio("passing_air_yards", "attempts")} AS air_yards_per_attempt,
             {_ratio("sacks", "attempts + sacks", 100)} AS sack_rate,
-            {_ratio("pressured", "dropbacks", 100)} AS pressure_rate,
+            -- more pressures than dropbacks means the two sources disagree
+            CASE WHEN pressured <= charted_dropbacks
+                 THEN {_ratio("pressured", "charted_dropbacks", 100)} END AS pressure_rate,
             {_ratio("rushing_yards", "carries")} AS yards_per_carry,
             {_ratio("receptions", "targets", 100)} AS catch_rate,
             {_ratio("receiving_yards", "receptions")} AS yards_per_reception,
@@ -273,7 +285,7 @@ def player_season_select() -> SqlText:
             ngs_receiving.separation, ngs_receiving.yac_above_expected,
             ngs_rushing.ryoe_per_carry
         FROM box
-        JOIN season_length USING (season)
+        LEFT JOIN season_length USING (season, team)  -- a few 1999 lines name no team
         LEFT JOIN shares USING (season, player_id)
         LEFT JOIN dropbacks USING (season, player_id)
         LEFT JOIN rushes USING (season, player_id)

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -46,6 +49,510 @@ def test_page_script_parses(tmp_path: Path) -> None:
     module.write_text(page[start : page.rindex("</script>")], encoding="utf-8")
     result = subprocess.run(["node", "--check", str(module)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_csv_values_cannot_run_as_formulas_and_carry_no_float_noise(tmp_path: Path) -> None:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    start = template.index("function csvValue(")
+    function = template[start : template.index("\n}", start) + 2]
+    cases = [
+        "=1+1",
+        "@cmd",
+        "-1+1",
+        "--",
+        "-0.5",
+        "+3",
+        "a=b",
+        94.37500000000001,
+        -12,
+        0.1,
+        float("nan"),
+    ]
+    script = tmp_path / "csv.mjs"
+    script.write_text(
+        f"{function}\nconsole.log(JSON.stringify({json.dumps(cases)}.map(csvValue)));",
+        encoding="utf-8",
+    )
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == [
+        "'=1+1",
+        "'@cmd",
+        "'-1+1",
+        "'--",
+        "-0.5",
+        "+3",
+        "a=b",
+        "94.375",
+        "-12",
+        "0.1",
+        "",
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_collinear_predictors_are_reported_and_sound_ones_are_solved(tmp_path: Path) -> None:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    start = template.index("function invertMatrix(")
+    function = template[start : template.index("\n}", start) + 2]
+    rows = 100_000.0
+    # a predictor and its double, then two unrelated ones, as X'X of standardized columns
+    collinear = [[rows, rows - 1e-6], [rows - 1e-6, rows]]
+    sound = [[rows, rows / 2], [rows / 2, rows]]
+    script = tmp_path / "invert.mjs"
+    script.write_text(
+        f"{function}\nconsole.log(JSON.stringify([{json.dumps(collinear)}, "
+        f"{json.dumps(sound)}].map(invertMatrix)));",
+        encoding="utf-8",
+    )
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True)
+    refused, inverse = json.loads(result.stdout)
+    assert refused is None
+    assert inverse[0] == pytest.approx([4 / (3 * rows), -2 / (3 * rows)])
+
+
+def template_functions(*names: str) -> str:
+    """The source of the named top-level functions of the page's script."""
+    template = TEMPLATE.read_text(encoding="utf-8")
+    starts = [template.index(f"function {name}(") for name in names]
+    return "\n".join(template[start : template.index("\n}", start) + 2] for start in starts)
+
+
+def run_script(script: str, tmp_path: Path) -> Any:
+    """What the script prints, run by node and read as JSON."""
+    path = tmp_path / "script.mjs"
+    path.write_text(script, encoding="utf-8")
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_cached_columns_stay_within_the_budget(tmp_path: Path) -> None:
+    script = (
+        template_functions("keepRecent")
+        + """
+const column = () => [0, 0];
+const cache = new Map([["query|q", column()], ["t|a", column()], ["t|b", column()], ["t|c", column()]]);
+keepRecent(cache, new Map([["t|a", cache.get("t|a")], ["t|d", column()]]), 6, k => k.startsWith("t|"));
+console.log(JSON.stringify([...cache.keys()]));
+"""
+    )
+    # the oldest unused snapshot columns go; the query's and the ones just used stay
+    assert run_script(script, tmp_path) == ["query|q", "t|a", "t|d"]
+
+
+# A stand-in server that can go down, refuse writes or hold a request. ``page()`` runs the page's
+# whole store code with a localStorage of its own, as on another port; pages given one ``origin()``
+# are tabs: they share a lock and see each other's writes only once those are propagated.
+STORE_HARNESS = """
+const server = { id: null, values: {}, down: false, limit: Infinity, puts: 0, failPut: 0,
+  hold: "", release: null, missing: false };
+const fetch = async (url, options) => {
+  const method = options?.method ?? "GET";
+  if (server.hold === method) {
+    server.hold = "";
+    await new Promise(resolve => { server.release = resolve; });
+  }
+  if (server.down) throw new TypeError("offline");
+  if (server.missing) return { ok: false, status: 404 };
+  if (method === "GET") { const copy = structuredClone(server);
+    return { ok: true, json: async () => ({ id: copy.id, values: copy.values }) }; }
+  const name = url.split("/").pop();
+  const value = JSON.parse(options.body);
+  const size = JSON.stringify({ ...server.values, [name]: value }).length;
+  if (++server.puts === server.failPut || size > server.limit) return { ok: false, status: 413 };
+  server.id = "store";
+  server.values[name] = value;
+  return { ok: true, json: async () => ({ id: server.id }) };
+};
+console.warn = () => {};
+function origin() {
+  const log = [], views = [];
+  let held = Promise.resolve();
+  const apply = (view, [k, v]) => (v === undefined ? view.delete(k) : view.set(k, v));
+  const disk = {
+    full: () => false,   // a test sets this to refuse writes, as a full browser store does
+    propagate: () => { for (const write of log.splice(0)) views.forEach(view => apply(view, write)); },
+    lock: run => { const next = held.then(() => { disk.propagate(); return run(); });
+      held = next.catch(() => {}); return next; },
+    open() {
+      disk.propagate();
+      const view = new Map(views[0]);
+      views.push(view);
+      const write = (k, v) => { apply(view, [k, v]); log.push([k, v]); };
+      return { getItem: k => view.get(k) ?? null, removeItem: k => write(k, undefined),
+        setItem: (k, v) => { if (disk.full(k)) throw new Error("quota"); write(k, v); },
+        key: i => [...view.keys()][i], get length() { return view.size; } };
+    },
+  };
+  return disk;
+}
+function page(disk = origin()) {
+  const localStorage = disk.open();
+  const navigator = { locks: { request: (name, run) => disk.lock(run) } };
+  const $ = () => ({ querySelector: () => null, insertAdjacentHTML() {} });
+  const document = { querySelectorAll: () => [] };
+  const renderLibrary = () => {}, renderBoardList = () => {}, renderBoard = () => {};
+  PAGE_CODE
+  const load = () => sync(false);
+  const settle = async () => { for (let i = 0; i < 3; i++) await shared.queue; };
+  return { load, settle, refresh: refreshShared, charts: localCharts, queries: localQueries,
+    writeCharts, noteIfNewer, save: list => writeStored(SAVED_KEY, list) };
+}
+const chart = (name, over = {}) => ({ name, shown: true, at: "1", spec: { table: "t" }, ...over });
+const query = (name, sql) => ({ name, sql, at: "1" });
+const show = list => (list ?? []).map(e =>
+  `${e.name}:${e.shown === false ? "hidden:" : ""}${e.spec?.table ?? e.sql}`).sort();
+const stored = () => show(server.values["saved-charts"]);
+const reached = async () => { while (!server.release) await new Promise(r => setTimeout(r, 1)); };
+const release = () => { server.release(); server.release = null; };
+"""
+
+
+def store_scenario(body: str, tmp_path: Path) -> Any:
+    """Runs ``body`` against the page's store code; it returns what it saw as ``seen``."""
+    template = TEMPLATE.read_text(encoding="utf-8")
+    start = template.index("const SAVED_KEY")
+    code = template[start : template.index('document.addEventListener("visibilitychange"', start)]
+    code += template_functions("writeStored")
+    script = (
+        STORE_HARNESS.replace("PAGE_CODE", code) + body + "\nconsole.log(JSON.stringify(seen));"
+    )
+    return run_script(script, tmp_path)
+
+
+STORE_SCENARIOS = {
+    "save, hide, replace and delete reach the store": (
+        """
+const a = page(), seen = [];
+await a.load();
+for (const list of [[chart("a"), chart("b")], [chart("a", { shown: false }), chart("b")],
+    [chart("a", { shown: false }), chart("b", { spec: { table: "new" } })], [chart("b")]]) {
+  a.writeCharts(list); await a.settle(); seen.push(stored());
+}
+""",
+        [["a:t", "b:t"], ["a:hidden:t", "b:t"], ["a:hidden:t", "b:new"], ["b:t"]],
+    ),
+    "a second save whose write fails is kept and sent later": (
+        """
+const a = page();
+await a.load();
+server.hold = "PUT";
+a.writeCharts([chart("first")]);
+await reached();
+server.failPut = server.puts + 2;
+a.writeCharts([chart("first"), chart("second")]);
+release(); await a.settle();
+const local = show(a.charts());
+a.refresh(); await a.settle();
+const seen = [local, stored()];
+""",
+        [["first:t", "second:t"], ["first:t", "second:t"]],
+    ),
+    "a save made while a store that was down at load is catching up is kept": (
+        """
+const a = page();
+server.down = true;
+await a.load();
+a.writeCharts([chart("during")]); await a.settle();
+server.down = false; server.hold = "PUT";
+a.refresh();
+await reached();
+a.writeCharts([...a.charts(), chart("slow")]);
+release(); await a.settle();
+const local = show(a.charts());
+a.refresh(); await a.settle();
+const seen = [local, stored()];
+""",
+        [["during:t", "slow:t"], ["during:t", "slow:t"]],
+    ),
+    "changes made during an outage all arrive": (
+        """
+const a = page();
+await a.load();
+a.writeCharts([chart("a"), chart("b")]); await a.settle();
+server.down = true;
+a.writeCharts([chart("a", { shown: false }), chart("b")]);
+a.save([query("q", "select 1")]);
+a.writeCharts([chart("a", { shown: false }), chart("b", { spec: { table: "new" } })]);
+await a.settle();
+server.down = false;
+a.refresh(); await a.settle();
+const seen = [stored(), show(server.values["saved-queries"])];
+""",
+        [["a:hidden:t", "b:new"], ["q:select 1"]],
+    ),
+    "a store that refuses writes does not revert the page": (
+        """
+const a = page();
+await a.load();
+a.writeCharts([chart("c1"), chart("c2")]); await a.settle();
+server.limit = 0;
+a.writeCharts([chart("c1"), chart("c2", { shown: false })]); await a.settle();
+a.writeCharts([chart("c2", { shown: false })]); await a.settle();
+const local = show(a.charts());
+server.limit = Infinity;
+a.refresh(); await a.settle();
+const seen = [local, stored()];
+""",
+        [["c2:hidden:t"], ["c2:hidden:t"]],
+    ),
+    "undo does not overwrite a newer item from another port": (
+        """
+const a = page(), b = page();
+await a.load();
+a.writeCharts([chart("u")]); await a.settle();
+await b.load();
+a.writeCharts([]); await a.settle();
+b.refresh(); await b.settle();
+b.writeCharts([chart("u", { spec: { table: "newer" } })]); await b.settle();
+a.writeCharts([chart("u")], "restore"); await a.settle();
+const seen = [stored(), show(a.charts())];
+""",
+        [["u:newer"], ["u:newer"]],
+    ),
+    "deleting makes room in a full store": (
+        """
+const a = page();
+await a.load();
+const big = query("big", "x".repeat(600)), next = query("next", "y".repeat(600));
+a.save([big]); await a.settle();
+server.limit = 1000;
+a.save([big, next]); await a.settle();
+a.save([next]); await a.settle();
+const seen = [server.values["saved-queries"].map(e => e.name), a.queries().map(e => e.name)];
+""",
+        [["next"], ["next"]],
+    ),
+    "a first visit keeps both of two items under one name": (
+        """
+const a = page(), b = page();
+await a.load();
+a.writeCharts([chart("same")]); await a.settle();
+server.down = true;
+await b.load();
+b.writeCharts([chart("same", { spec: { table: "other" } })]); await b.settle();
+server.down = false;
+b.refresh(); await b.settle();
+const seen = [stored(), show(b.charts())];
+""",
+        [["same (2):other", "same:t"], ["same (2):other", "same:t"]],
+    ),
+    "two tabs saving at once both keep their chart": (
+        """
+const disk = origin(), a = page(disk), b = page(disk);
+await a.load(); await b.load();
+server.hold = "GET";
+b.writeCharts([chart("B1")]);
+await reached();
+a.writeCharts([...a.charts(), chart("A1")]);   // a save adds to the list the tab holds
+release(); await b.settle(); await a.settle(); disk.propagate();
+const seen = [stored(), show(a.charts()), show(b.charts())];
+""",
+        [["A1:t", "B1:t"]] * 3,
+    ),
+    "a change the browser cannot queue is refused, not lost later": (
+        """
+const disk = origin(), a = page(disk);
+await a.load();
+a.writeCharts([chart("kept")]); await a.settle();
+disk.full = key => key.includes("pending");
+const took = a.writeCharts([chart("kept"), chart("no room")]);
+a.refresh(); await a.settle();
+const seen = [took, show(a.charts()), stored()];
+""",
+        [False, ["kept:t"], ["kept:t"]],
+    ),
+    "what was saved while the server kept no store is sent later": (
+        """
+const disk = origin(), a = page(disk);
+await a.load();
+a.writeCharts([chart("before")]); await a.settle();
+server.missing = true;
+const b = page(disk);
+await b.load();
+b.writeCharts([chart("before"), chart("without")]); await b.settle();
+server.missing = false;
+const c = page(disk);
+await c.load();
+const seen = [show(c.charts()), stored()];
+""",
+        [["before:t", "without:t"]] * 2,
+    ),
+    "an upgraded page keeps what an older one never sent": (
+        """
+const disk = origin(), a = page(disk);
+await a.load();
+a.writeCharts([chart("sent")]); await a.settle();
+const old = disk.open();
+old.removeItem("nfl-analysis-shared-v2");
+old.setItem("nfl-analysis-shared-v1", JSON.stringify("store"));
+old.setItem("nfl-analysis-charts-v1", JSON.stringify([chart("sent"), chart("unsent")]));
+old.setItem("nfl-analysis-pending-v1", "[]");
+const b = page(disk);
+await b.load();
+const left = disk.open();
+const seen = [show(b.charts()), stored(),
+  ["shared-v1", "pending-v1"].map(k => left.getItem(`nfl-analysis-${k}`))];
+""",
+        [["sent:t", "unsent:t"], ["sent:t", "unsent:t"], [None, None]],
+    ),
+    "a late hide leaves a newer chart from another port as it is": (
+        """
+const a = page(), b = page();
+await a.load();
+a.writeCharts([chart("y")]); await a.settle();
+await b.load();
+server.down = true;
+a.writeCharts([chart("y", { shown: false })]); await a.settle();
+server.down = false;
+b.writeCharts([chart("y", { spec: { table: "newer" }, at: "2" })]); await b.settle();
+a.refresh(); await a.settle();
+const seen = [stored(), show(a.charts())];
+""",
+        [["y:hidden:newer"]] * 2,
+    ),
+    "a late delete leaves a newer chart from another port alone": (
+        """
+const a = page(), b = page();
+await a.load();
+a.writeCharts([chart("x")]); await a.settle();
+await b.load();
+server.down = true;
+a.writeCharts([]); await a.settle();
+server.down = false;
+b.writeCharts([chart("x", { spec: { table: "newer" }, at: "2" })]); await b.settle();
+a.refresh(); await a.settle();
+const seen = [stored(), show(a.charts())];
+""",
+        [["x:newer"]] * 2,
+    ),
+    "changes queued while a new build cannot read the store are applied, not merged away": (
+        """
+const disk = origin(), a = page(disk);
+await a.load();
+a.writeCharts([chart("x"), chart("y"), chart("z")]); a.save([query("qx", "select 1")]);
+await a.settle();
+const old = disk.open();
+old.removeItem("nfl-analysis-shared-v2");
+old.setItem("nfl-analysis-shared-v1", JSON.stringify("store"));
+server.down = true;
+const b = page(disk);
+await b.load();
+b.writeCharts([chart("y"), chart("z")]); b.save([]);
+b.writeCharts([chart("y", { shown: false }), chart("z")]);
+b.writeCharts([chart("y", { shown: false }), chart("z", { spec: { table: "new" }, at: "2" })]);
+await b.settle();
+server.down = false;
+b.refresh(); await b.settle();
+const seen = [stored(), show(server.values["saved-queries"])];
+""",
+        [["y:hidden:t", "z:new"], []],
+    ),
+    "a late replace and delete leave another port's newer chart": (
+        """
+const a = page(), b = page();
+await a.load();
+a.writeCharts([chart("x")]); await a.settle();
+await b.load();
+server.down = true;
+a.writeCharts([chart("x", { spec: { table: "mine" }, at: "3" })]);
+a.writeCharts([]); await a.settle();
+server.down = false;
+b.writeCharts([chart("x", { spec: { table: "fromB" }, at: "2" })]); await b.settle();
+a.refresh(); await a.settle();
+const seen = [stored(), show(a.charts())];
+""",
+        [["x:fromB"]] * 2,
+    ),
+    "changes made while the server kept no store are not reverted": (
+        """
+const disk = origin(), a = page(disk);
+await a.load();
+a.writeCharts([chart("x"), chart("y"), chart("z")]); await a.settle();
+server.missing = true;
+a.refresh(); await a.settle();
+a.writeCharts([chart("y"), chart("z")]);
+a.writeCharts([chart("y", { shown: false }), chart("z", { spec: { table: "new" }, at: "2" })]);
+await a.settle();
+server.missing = false;
+a.refresh(); await a.settle();   // focus is enough: no reload, no further save
+const seen = [stored(), show(a.charts())];
+""",
+        [["y:hidden:t", "z:new"]] * 2,
+    ),
+    "two ports upgrading with the same stale copy number it once": (
+        """
+const a = page(), seen = [];
+await a.load();
+a.writeCharts([chart("x", { spec: { table: "newer" } })]); await a.settle();
+for (const port of [origin(), origin()]) {
+  port.open().setItem("nfl-analysis-charts-v1", JSON.stringify([chart("x")]));
+  await page(port).load();
+}
+seen.push(stored());
+""",
+        [["x (2):t", "x:newer"]],
+    ),
+    "undo says so when the store turns out to hold a newer item": (
+        """
+const a = page(), b = page(), said = [];
+await a.load();
+a.writeCharts([chart("z")]); await a.settle();
+await b.load();
+a.writeCharts([]); await a.settle();
+b.writeCharts([chart("z", { spec: { table: "newer" }, at: "2" })]); await b.settle();
+a.writeCharts([chart("z")], "restore");
+await a.noteIfNewer(a.charts, chart("z"), () => said.push("newer"));
+await a.noteIfNewer(a.charts, chart("z", { at: "2" }), () => said.push("same"));
+const seen = [said, show(a.charts())];
+""",
+        [["newer"], ["z:newer"]],
+    ),
+}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.parametrize(("body", "expected"), STORE_SCENARIOS.values(), ids=STORE_SCENARIOS)
+def test_saved_items_and_the_shared_store(body: str, expected: object, tmp_path: Path) -> None:
+    assert store_scenario(body, tmp_path) == expected
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_put_sent_twice_can_still_be_deleted(tmp_path: Path) -> None:
+    """The store took the put but its answer was lost, so the same put goes again."""
+    script = (
+        template_functions("applyChanges")
+        + """
+const mine = { name: "x", at: "2" };
+const changes = [{ op: "put", name: "x", entry: mine, over: "1" }, { op: "delete", name: "x", at: "2" }];
+console.log(JSON.stringify(applyChanges([mine], changes)));
+"""
+    )
+    assert run_script(script, tmp_path) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_option_the_chart_type_does_not_read_names_no_column(tmp_path: Path) -> None:
+    script = (
+        template_functions("missingColumns", "columnOptions")
+        + """
+const COLUMN_OPTIONS = ["weight", "compare", "facet", "playBy"];
+const OPTION_SPECS = [{ id: "weight", charts: ["bar"] }, { id: "compare", charts: [] },
+  { id: "facet", charts: ["histogram"] }, { id: "playBy", charts: [] }];
+const TABLES = new Map([["t", { columns: [{ name: "a" }] }]]);
+const CHARTS = { table: { fields: [] }, bar: { fields: [] } };
+const spec = chart => ({ table: "t", chart, fields: {}, opts: { weight: "gone" } });
+console.log(JSON.stringify([missingColumns(spec("table")), missingColumns(spec("bar"))]));
+"""
+    )
+    assert run_script(script, tmp_path) == [[], ["gone"]]
+
+
+def test_saved_lists_are_only_written_through_the_queue() -> None:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    # a write anywhere else would reach this browser and never the shared store
+    assert re.findall(r"(?:writeJson|setItem)\((?:SAVED|CHARTS)_KEY.*", template) == []
 
 
 def test_definitions_prefer_the_project_then_the_source_dictionary(tmp_path: Path) -> None:

@@ -137,6 +137,12 @@ _TEAM_BRANDING: Final[Mapping[str, str]] = {
     "team_logo_squared": "Square logo address.",
 }
 
+_UNNAMED_RECEIVER: Final[Mapping[str, str]] = {
+    "receiving_air_yards": "Air yards on passes thrown to him (from 2006). In 2006-2008 the source names no receiver on an incomplete pass, so these count completed passes only.",
+    "receiving_epa": "Expected points added on passes thrown to him. In 2003-2008 the source names no receiver on an incomplete pass, so these count completed passes only.",
+}
+"""Bronze keeps the source's values; silver empties them."""
+
 TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
     "bronze.nfl_teams": _TEAM_BRANDING,
     "bronze.nfl_games": {"ftn": "FTN's game id."},
@@ -154,11 +160,11 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "targets": "Passes thrown to him. Empty for 2003-2008, when the source names no receiver on an incomplete pass.",
         "receiving_yards": "Receiving yards.",
         "receiving_tds": "Touchdown receptions.",
-        "receiving_air_yards": "Air yards on passes thrown to him (from 2006; 2006-2008 count completed passes only).",
+        "receiving_air_yards": "Air yards on passes thrown to him, incomplete ones included (from 2009).",
         "receiving_first_downs": "First downs on receptions.",
-        "receiving_epa": "Expected points added on passes thrown to him.",
+        "receiving_epa": "Expected points added on passes thrown to him. Empty for 2003-2008.",
     },
-    "bronze.nfl_player_week_stats": _WEEK_STATS,
+    "bronze.nfl_player_week_stats": {**_WEEK_STATS, **_UNNAMED_RECEIVER},
     "bronze.nfl_team_week_stats": _WEEK_STATS,
     "bronze.nfl_pfr_week_def": _PFR,
     "bronze.nfl_pfr_week_pass": _PFR,
@@ -169,6 +175,9 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "depth_team": "Order on the depth chart, 1 is the starter (files up to 2024).",
         "depth_position": "Position slot on the depth chart (files up to 2024).",
         "elias_id": "Elias Sports Bureau player id.",
+    },
+    "silver.players": {
+        "player_name": "Full name; initial and surname where the source gives no full name.",
     },
     "silver.teams": {
         "team": "Franchise code, the same through every move (LA, LAC, LV for all seasons).",
@@ -198,6 +207,11 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "wind_mph": "Wind speed in miles per hour recorded for the game: observed, not a forecast.",
     },
     "silver.player_game": {
+        "player_name": "Full name; initial and surname where the source gives no full name.",
+        "receiving_epa": "Expected points added on passes thrown to him. Empty for 2003-2008, and where he had no plays.",
+        "has_stat_line": "Whether the source has a statistic line for the game; false where only snap counts show he played (from 2013).",
+        "two_point_conversions": "Two-point conversions he threw, ran or caught.",
+        "fumble_recovery_tds": "Touchdowns on recovered fumbles; scored in PPR for QB, RB, WR and TE only.",
         "receiving_air_yards": "Air yards on passes thrown to him, incomplete ones included (from 2009).",
         "air_yards_share": "His share of the team's air yards, 0 to 1 (from 2009).",
         "ppr_points": "PPR fantasy points under the project's ppr_v2 rules (src/players/scoring.py).",
@@ -254,8 +268,8 @@ COMMON_COLUMNS: Final[Mapping[str, str]] = {
     "position": "Position.",
     "position_group": "Position group.",
     "role": "Position group: QB, RB, WR or TE.",
-    "games": "Games with a statistic line.",
-    "season_games": "Regular-season games the schedule's most-played team had played, for qualifying minimums.",
+    "games": "Games played: those with a statistic line and, from 2013, those with only offensive snaps.",
+    "season_games": "Regular-season games his team (the last he played for that season) had played; qualifying minimums scale with it.",
     "neutral_site": "Whether the game was at a neutral site.",
     "played": "Whether the game has a final score.",
     "is_home": "Whether this row's team was the home team.",
@@ -303,7 +317,7 @@ COMMON_COLUMNS: Final[Mapping[str, str]] = {
     "passer_rating": "NFL passer rating (0 to 158.3).",
     "air_yards_per_attempt": "Air yards per pass attempt (from 2006).",
     "sack_rate": "Sacks per 100 dropbacks (attempts plus sacks).",
-    "pressure_rate": "Percent of dropbacks on which he was pressured (Pro Football Reference, from 2018).",
+    "pressure_rate": "Percent of dropbacks on which he was pressured, over the games Pro Football Reference covers (from 2018). Empty where its pressures exceed the dropbacks.",
     "yards_per_carry": "Rushing yards per carry.",
     "catch_rate": "Receptions per 100 targets.",
     "yards_per_reception": "Receiving yards per reception.",

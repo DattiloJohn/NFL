@@ -22,6 +22,7 @@ import pandas as pd
 from src.core.sql_helpers import SqlText, sql_in_list
 from src.core.teams import TEAM_NAMES, franchise_sql, team_seasons
 from src.players.scoring import ppr_points_sql
+from src.warehouse.corrections import KNOWN_TEAM_DIFFERENCES, corrected_player_stats_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
@@ -35,6 +36,7 @@ from src.warehouse.warehouse_meta import (
 
 SOURCE_FILES: Final[tuple[str, ...]] = (
     "src/warehouse/silver.py",
+    "src/warehouse/corrections.py",
     "src/core/teams.py",
     "src/players/scoring.py",
 )
@@ -51,6 +53,25 @@ TARGET_COLUMNS: Final[tuple[str, ...]] = (
     "air_yards_share",
     "wopr",
     "racr",
+    "receiving_epa",
+)
+UNDEFINED_WITHOUT_PLAYS: Final[tuple[str, ...]] = (
+    "passing_epa",
+    "passing_cpoe",
+    "pacr",
+    "rushing_epa",
+    "receiving_epa",
+    "wopr",
+    "racr",
+)
+"""Ratios and EPA: NULL, not 0, in a game where he only took snaps."""
+CONVERSION_AND_FUMBLE_COLUMNS: Final[tuple[str, ...]] = (
+    "passing_2pt_conversions",
+    "rushing_2pt_conversions",
+    "receiving_2pt_conversions",
+    "sack_fumbles_lost",
+    "rushing_fumbles_lost",
+    "receiving_fumbles_lost",
 )
 AIR_YARD_COLUMNS: Final[tuple[str, ...]] = (
     "passing_air_yards",
@@ -323,21 +344,6 @@ def build_team_game(connection: duckdb.DuckDBPyConnection) -> None:
         "neutral_site, home_rest, away_rest, division_game, roof, surface, stadium "
         "FROM silver.games WHERE NOT played ORDER BY season, week, kickoff, game_id",
     )
-    mismatches = """
-        WITH players AS (
-            SELECT game_id, team, sum(passing_yards) AS passing_yards,
-                   sum(rushing_yards) AS rushing_yards, sum(attempts) AS attempts,
-                   sum(carries) AS carries
-            FROM bronze.nfl_player_week_stats GROUP BY game_id, team
-        )
-        SELECT count(*) FROM silver.team_game AS t LEFT JOIN players AS p USING (game_id, team)
-        WHERE t.attempts IS NOT NULL AND (
-            p.game_id IS NULL OR p.passing_yards <> t.passing_yards
-            OR p.rushing_yards <> t.rushing_yards OR p.attempts <> t.attempts
-            OR p.carries <> t.carries)
-    """
-    row = connection.execute(mismatches).fetchone()
-    disagreeing = 0 if row is None else int(row[0])
     _gate(
         connection,
         "silver.team_game",
@@ -349,13 +355,12 @@ def build_team_game(connection: duckdb.DuckDBPyConnection) -> None:
                 "SELECT count(*) FROM (SELECT game_id FROM silver.team_game GROUP BY 1 "
                 "HAVING count(*) <> 2)",
             ),
-            QualityRule(
-                check_name="team_stats_disagree_with_players",
-                passed=disagreeing <= 5,
-                detail=f"team_stats_disagree_with_players = {disagreeing} (at most 5)",
-            ),
         ],
     )
+
+
+PLACEHOLDER_IDS: Final[tuple[str, ...]] = ("0", "XX-0000001")
+"""Ids the weekly statistics use for no particular player."""
 
 
 def players_select() -> SqlText:
@@ -364,7 +369,7 @@ def players_select() -> SqlText:
     The player master is completed from the rosters (ids it lacks) and from the statistics
     (players it does not hold at all).
     """
-    return """
+    return f"""
         WITH roster AS (
             SELECT gsis_id AS player_id,
                    arg_max(full_name, season) AS full_name, arg_max(position, season) AS position,
@@ -375,11 +380,14 @@ def players_select() -> SqlText:
             FROM bronze.nfl_rosters WHERE gsis_id IS NOT NULL AND gsis_id <> ''
             GROUP BY gsis_id
         ), stats AS (
-            SELECT player_id, arg_max(player_display_name, season * 100 + week) AS full_name,
+            SELECT player_id,
+                   arg_max(coalesce(player_display_name, player_name), season * 100 + week) AS full_name,
                    arg_max(position, season * 100 + week) AS position,
                    arg_max(position_group, season * 100 + week) AS position_group,
                    min(season) AS first_season, max(season) AS last_season
-            FROM bronze.nfl_player_week_stats WHERE player_id IS NOT NULL GROUP BY player_id
+            FROM bronze.nfl_player_week_stats
+            WHERE player_id IS NOT NULL AND player_id NOT IN {sql_in_list(PLACEHOLDER_IDS)}
+            GROUP BY player_id
         ), master AS (
             SELECT * FROM bronze.nfl_players WHERE gsis_id IS NOT NULL
             QUALIFY row_number() OVER (PARTITION BY gsis_id ORDER BY last_season DESC NULLS LAST,
@@ -412,12 +420,28 @@ def players_select() -> SqlText:
 
 
 def player_game_select() -> SqlText:
-    """One row per offensive player and game he has a statistic line in, with snaps from 2013."""
+    """One row per offensive player and game he played.
+
+    A game is a statistic line or, from 2013, an offensive snap: without the second, a game in
+    which he played and recorded nothing would be missing from games, shares and averages. Before
+    2013 only statistic lines are known. ``has_stat_line`` tells the two apart.
+    """
     stats = ", ".join(_null_outside(column, "stats.season") for column in PLAYER_STAT_COLUMNS)
+    zeros = ", ".join(
+        f"{'NULL' if column in UNDEFINED_WITHOUT_PLAYS else 0} AS {column}"
+        for column in PLAYER_STAT_COLUMNS
+    )
     positions = sql_in_list(SKILL_POSITIONS)
+    # A player of any position can gain yards or score off a lateral, a fake or a conversion.
+    recorded = " OR ".join(
+        f"stats.{column} <> 0"
+        for column in (*PLAYER_STAT_COLUMNS, *CONVERSION_AND_FUMBLE_COLUMNS)
+        if column not in UNDEFINED_WITHOUT_PLAYS
+    )
     return f"""
         WITH snaps AS (
             SELECT players.player_id, counts.game_id,
+                   any_value({franchise_sql("counts.team")}) AS team,
                    max(counts.offense_snaps) AS offense_snaps, max(counts.offense_pct) AS snap_share
             FROM bronze.nfl_snap_counts AS counts
             JOIN (
@@ -425,23 +449,55 @@ def player_game_select() -> SqlText:
                 WHERE pfr_id IS NOT NULL GROUP BY pfr_id
             ) AS players ON players.pfr_id = counts.pfr_player_id
             GROUP BY players.player_id, counts.game_id
+        ), stat_lines AS (
+            SELECT
+                stats.player_id,
+                coalesce(stats.player_display_name, stats.player_name) AS player_name, stats.position,
+                stats.position_group, stats.season, stats.week, stats.season_type, stats.game_id,
+                stats.team, stats.opponent_team AS opponent,
+                {stats},
+                coalesce(sack_fumbles_lost, 0) + coalesce(rushing_fumbles_lost, 0)
+                    + coalesce(receiving_fumbles_lost, 0) AS fumbles_lost,
+                coalesce(passing_2pt_conversions, 0) + coalesce(rushing_2pt_conversions, 0)
+                    + coalesce(receiving_2pt_conversions, 0) AS two_point_conversions,
+                coalesce(fumble_recovery_tds, 0) AS fumble_recovery_tds,
+                {ppr_points_sql()} AS ppr_points,
+                stats.fantasy_points_ppr AS source_ppr_points,
+                snaps.offense_snaps, snaps.snap_share,
+                TRUE AS has_stat_line
+            FROM ({corrected_player_stats_sql()}) AS stats
+            LEFT JOIN snaps ON snaps.player_id = stats.player_id AND snaps.game_id = stats.game_id
+            WHERE stats.player_id IS NOT NULL
+              AND (stats.position_group IN {positions} OR {recorded})
+        ), snaps_only AS (
+            SELECT
+                players.player_id, players.player_name, players.position, players.position_group,
+                games.season, games.week,
+                CASE WHEN games.game_type = 'REG' THEN 'REG' ELSE 'POST' END AS season_type,
+                games.game_id, snaps.team,
+                CASE WHEN snaps.team = games.home_team THEN games.away_team
+                     ELSE games.home_team END AS opponent,
+                {zeros},
+                0 AS fumbles_lost,
+                0 AS two_point_conversions,
+                0 AS fumble_recovery_tds,
+                CAST(0 AS DOUBLE) AS ppr_points,
+                NULL AS source_ppr_points,
+                snaps.offense_snaps, snaps.snap_share,
+                FALSE AS has_stat_line
+            FROM snaps
+            JOIN silver.players AS players USING (player_id)
+            JOIN silver.games AS games USING (game_id)
+            WHERE snaps.offense_snaps > 0 AND players.position_group IN {positions}
+              AND NOT EXISTS (
+                  SELECT 1 FROM stat_lines
+                  WHERE stat_lines.player_id = snaps.player_id
+                    AND stat_lines.game_id = snaps.game_id)
         )
-        SELECT
-            stats.player_id, stats.player_display_name AS player_name, stats.position,
-            stats.position_group, stats.season, stats.week, stats.season_type, stats.game_id,
-            stats.team, stats.opponent_team AS opponent,
-            {stats},
-            coalesce(sack_fumbles_lost, 0) + coalesce(rushing_fumbles_lost, 0)
-                + coalesce(receiving_fumbles_lost, 0) AS fumbles_lost,
-            {ppr_points_sql()} AS ppr_points,
-            stats.fantasy_points_ppr AS source_ppr_points,
-            snaps.offense_snaps, snaps.snap_share
-        FROM bronze.nfl_player_week_stats AS stats
-        LEFT JOIN snaps ON snaps.player_id = stats.player_id AND snaps.game_id = stats.game_id
-        WHERE stats.player_id IS NOT NULL
-          AND (stats.position_group IN {positions} OR stats.attempts > 0 OR stats.carries > 0
-               OR stats.receptions > 0 OR stats.targets > 0)
-        ORDER BY stats.season, stats.week, stats.game_id, stats.player_id
+        SELECT * FROM stat_lines
+        UNION ALL BY NAME
+        SELECT * FROM snaps_only
+        ORDER BY season, week, game_id, player_id
     """
 
 
@@ -454,8 +510,75 @@ REFERENCE_TOTALS: Final[tuple[tuple[str, int, str, int], ...]] = (
     ("Peyton Manning", 2013, "passing_yards", 5477),
     ("Michael Thomas", 2019, "receptions", 149),
     ("Cooper Kupp", 2021, "receiving_yards", 1947),
+    # these need the plays in src.warehouse.corrections
+    ("Jay Fiedler", 2001, "passing_yards", 3290),
+    ("Brett Favre", 2001, "sacks_suffered", 22),
+    ("Dez Bryant", 2012, "receiving_yards", 1382),
 )
 """Well-known regular-season records and totals: (player, season, statistic, value)."""
+
+
+TEAM_CHECKED_COLUMNS: Final[tuple[str, ...]] = (
+    "completions",
+    "attempts",
+    "passing_yards",
+    "passing_tds",
+    "passing_interceptions",
+    "sacks_suffered",
+    "sack_yards_lost",
+    "carries",
+    "rushing_yards",
+    "rushing_tds",
+    "receptions",
+    "targets",
+    "receiving_yards",
+    "receiving_tds",
+    "fumbles_lost",
+)
+"""Offensive totals a team's players must add up to."""
+
+
+TEAM_GAMES_WITHOUT_PLAYERS_SQL: Final[SqlText] = """
+    SELECT count(*) FROM silver.team_game AS t
+    ANTI JOIN silver.player_game AS p USING (game_id, team)
+    WHERE t.attempts IS NOT NULL
+"""
+
+
+def team_player_differences_sql() -> SqlText:
+    """Count of unexplained gaps between the source's team totals and the players' sums."""
+    columns = ", ".join(TEAM_CHECKED_COLUMNS)
+    fumbles = " + ".join(
+        f"coalesce({column}, 0)" for column in CONVERSION_AND_FUMBLE_COLUMNS if "fumbles" in column
+    )
+    team_values = ", ".join(
+        f"CAST(coalesce({fumbles if column == 'fumbles_lost' else column}, 0) AS DOUBLE) AS {column}"
+        for column in TEAM_CHECKED_COLUMNS
+    )
+    sums = ", ".join(
+        f"CAST(sum({column}) AS DOUBLE) AS {column}" for column in TEAM_CHECKED_COLUMNS
+    )
+    known = ", ".join(
+        f"('{gap.game_id}', '{gap.team}', '{gap.column}', {gap.team_minus_players})"
+        for gap in KNOWN_TEAM_DIFFERENCES
+    )
+    return f"""
+        WITH teams AS (
+            SELECT game_id, team, {team_values} FROM bronze.nfl_team_week_stats
+        ), players AS (
+            SELECT game_id, team, {sums} FROM silver.player_game GROUP BY game_id, team
+        ), team_long AS (
+            UNPIVOT teams ON {columns} INTO NAME stat VALUE total
+        ), player_long AS (
+            UNPIVOT players ON {columns} INTO NAME stat VALUE total
+        ), gaps AS (
+            SELECT game_id, team, stat, team_long.total - player_long.total AS gap
+            FROM team_long JOIN player_long USING (game_id, team, stat)
+            WHERE team_long.total <> player_long.total
+        )
+        SELECT count(*) FROM gaps
+        WHERE (game_id, team, stat, gap) NOT IN (SELECT (g, t, s, v) FROM (VALUES {known}) AS k(g, t, s, v))
+    """
 
 
 def reference_total_rule(connection: duckdb.DuckDBPyConnection) -> QualityRule:
@@ -492,7 +615,14 @@ def build_players(connection: duckdb.DuckDBPyConnection) -> None:
         connection,
         _build(
             "silver.player_game",
-            ("silver.players", "bronze.nfl_player_week_stats", "bronze.nfl_snap_counts"),
+            (
+                "silver.players",
+                "silver.games",
+                "bronze.nfl_player_week_stats",
+                "bronze.nfl_snap_counts",
+                "silver.team_game",
+                "bronze.nfl_team_week_stats",
+            ),
         ),
         player_game_select(),
     )
@@ -519,6 +649,16 @@ def build_players(connection: duckdb.DuckDBPyConnection) -> None:
                 "WHERE season >= 2013 AND position_group IN ('QB', 'RB', 'WR', 'TE')",
             ),
             reference_total_rule(connection),
+            count_rule(
+                connection,
+                "team_stats_disagree_with_players",
+                team_player_differences_sql(),
+            ),
+            count_rule(
+                connection,
+                "team_games_without_players",
+                TEAM_GAMES_WITHOUT_PLAYERS_SQL,
+            ),
         ],
     )
 

@@ -19,7 +19,7 @@ const formatted = (row) => (FORMATS[row.number_format] || whole)(row.value);
 const notes = (...lines) => `<div class="pp-note">${lines.map(l => `<p>${l}</p>`).join("")}</div>`;
 const ordinal = n => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 const weekName = (week, type) => type === "REG" || type === undefined ? `Week ${week}` : ({ WC: "Wild card", DIV: "Divisional", CON: "Conference", SB: "Super Bowl" }[type] || `Playoffs, week ${week}`);
-const playerLink = (id, name, role, season) => ID_SHAPE.test(id ?? "") && CARD_ROLES[role]
+const playerLink = (id, name, role, season) => ID_SHAPE.test(id ?? "") && Object.hasOwn(CARD_ROLES, role)
   ? `<a href="#player=${id}&role=${role}&season=${season}">${esc(name)}</a>` : esc(name ?? "—");
 
 // blue (0) through grey (50) to red (100); one violet for a statistic that is neither good nor bad
@@ -35,7 +35,7 @@ function cardAddress() {
 function readAddress() {
   const params = new URLSearchParams(location.hash.slice(1)), player = params.get("player");
   if (!player || !ID_SHAPE.test(player)) return null;
-  return { player, role: CARD_ROLES[params.get("role")] ? params.get("role") : null, season: Number(params.get("season")) || null, panel: params.get("panel") };
+  return { player, role: Object.hasOwn(CARD_ROLES, params.get("role")) ? params.get("role") : null, season: Number(params.get("season")) || null, panel: params.get("panel") };
 }
 
 function writeAddress() {
@@ -159,11 +159,17 @@ async function showCardRows(chosen, stale) {
     `<div class="pc-key"><span><i class="stripes"></i>Not qualified: faded, no number in the dot</span>` +
     `<span><i class="dot" style="background:var(--pc-neutral)"></i>Neither good nor bad: longer = higher value</span>` +
     `<span>Percentiles rank against qualified ${CARD_ROLES[role].toLowerCase()}s of ${season}${isNum(held.pool_size) ? ` (${held.pool_size})` : ""}</span></div>`;
+  keyWatch.disconnect();
+  keyWatch.observe($("pc-body").querySelector(".pc-columns"));
   $("pc-status").textContent = "";
   $("pp").hidden = false;
   writeAddressIfCard();
   showPanel();
 }
+
+// one color key is enough once the card's two columns stack; changed a frame later, outside the resize notice
+const keyWatch = new ResizeObserver(([{ target }]) => requestAnimationFrame(() =>
+  target.classList.toggle("stacked", target.lastElementChild.offsetTop > target.firstElementChild.offsetTop)));
 
 const writeAddressIfCard = () => { if (tabs.isCard()) writeAddress(); };
 
@@ -268,7 +274,7 @@ async function drawCareerGrid(ctx) {
     return r ? tint(`${formatted(r)}<small>${r.percentile ?? "—"}</small>`, r.percentile, r.direction === "neutral", !r.qualified) : `<td class="cell">—</td>`;
   }).join("")}</tr>`).join("");
   ctx.put(`<div class="table-wrap"><table class="data pp-grid"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>` +
-    notes("Value over percentile. Faded cells are seasons below the qualifying minimum."));
+    notes("Regular season only. Value over percentile. Faded cells are seasons below the qualifying minimum."));
 }
 
 // ---- similar players: the nearest qualified player-seasons on the card's percentiles
@@ -289,7 +295,7 @@ async function drawSimilar(ctx) {
   ctx.put(dataTable([["Player"], ["Season", true], ["Team"], ["Typical percentile gap", true], ["Statistics compared", true]],
     rows.map(r => [playerLink(r.player_id, r.player_name, ctx.role, r.season), r.season, esc(r.team), fixed(r.distance), `${r.shared} of ${r.held}`])) +
     notes("Root mean square gap between the two seasons’ card percentiles, over the statistics both hold (at least 80% of this season’s).",
-      "Percentiles are within each season, so this compares standing among peers, not raw totals."));
+      "Percentiles are within each season, so this compares standing among peers, not raw totals. Regular season only."));
 }
 
 // ---- rolling trend: each game, and the average of the four games before it
@@ -478,7 +484,8 @@ async function drawRunDirection(ctx) {
     SELECT coalesce(rusher_player_id = '${ctx.player}', false) AS mine, run_location AS side, CASE WHEN run_location = 'middle' THEN NULL ELSE run_gap END AS gap,
       count(*) AS carries, CAST(sum(coalesce(rushing_yards, 0)) AS DOUBLE) AS yards, CAST(sum(rush_touchdown) AS DOUBLE) AS tds, avg(epa) AS epa, avg(success) AS success
     FROM silver.plays
-    WHERE season = ${ctx.season} AND play_type = 'run' AND coalesce(qb_kneel, 0) = 0 AND coalesce(two_point_attempt, 0) = 0 AND run_location IS NOT NULL
+    WHERE season = ${ctx.season} AND play_type = 'run' AND coalesce(qb_kneel, 0) = 0 AND coalesce(qb_scramble, 0) = 0 AND coalesce(two_point_attempt, 0) = 0
+      AND run_location IS NOT NULL
     GROUP BY 1, 2, 3`);
   const lane = (r, side, gap) => r.side === side && (r.gap ?? null) === gap;
   const body = LANES.map(([label, side, gap]) => {
@@ -494,7 +501,7 @@ async function drawRunDirection(ctx) {
   }).join("");
   if (!rows.some(r => r.mine)) return ctx.put(`<p class="table-meta">No carries with a direction in ${ctx.season}.</p>`);
   ctx.put(`<div class="table-wrap"><table class="data pp-grid"><thead><tr><th>Lane</th><th>Carries</th><th>Yards</th><th>Yards per carry</th><th>EPA per carry</th><th>Success</th><th>TD</th></tr></thead><tbody>${body}</tbody></table></div>` +
-    notes("Regular season and playoffs; kneel-downs left out. Faded cells have fewer than 10 carries.",
+    notes("Regular season and playoffs; kneel-downs and quarterback scrambles left out. Faded cells have fewer than 10 carries.",
       "The lane is the official scorer’s description of each run."));
 }
 
@@ -625,11 +632,16 @@ const TEAM_LINES = [["Points", "points_for"], ["Completions", "completions"], ["
   ["Passing EPA", "passing_epa"], ["Rushing EPA", "rushing_epa"], ["Penalties", "penalties"], ["Penalty yards", "penalty_yards"]];
 
 async function oneGame(game, stale) {
+  if (!game.played) {
+    $("gt-body").innerHTML = `<h3 class="gt-title">${esc(game.away_abbr)} at ${esc(game.home_abbr)}<small>${esc(game.day)}</small></h3><p class="table-meta">Not played yet.</p>`;
+    return;
+  }
   const [teams, players] = await Promise.all([
     snapshotRows(`SELECT * EXCLUDE (game_date, kickoff) FROM silver.team_game WHERE game_id = '${game.game_id}'`),
     snapshotRows(`SELECT player_id, player_name, position_group, team, completions, attempts, passing_yards, passing_tds, passing_interceptions,
-        carries, rushing_yards, rushing_tds, targets, receptions, receiving_yards, receiving_tds, ppr_points
-      FROM silver.player_game WHERE game_id = '${game.game_id}' AND (attempts > 0 OR carries > 0 OR receptions > 0 OR targets > 0)
+        carries, rushing_yards, rushing_tds, targets, receptions, receiving_yards, receiving_tds, two_point_conversions, fumbles_lost, fumble_recovery_tds, ppr_points
+      FROM silver.player_game WHERE game_id = '${game.game_id}' AND (attempts > 0 OR carries > 0 OR receptions > 0 OR targets > 0
+        OR passing_yards <> 0 OR rushing_yards <> 0 OR receiving_yards <> 0 OR two_point_conversions > 0 OR fumbles_lost > 0 OR fumble_recovery_tds > 0 OR ppr_points <> 0)
       ORDER BY ppr_points DESC, player_id`),
   ]);
   if (stale()) return;
@@ -637,9 +649,12 @@ async function oneGame(game, stale) {
   const away = side(game.away_team), home = side(game.home_team);
   const statValue = (team, key) => key.endsWith("epa") ? fixed(team[key]) : whole(team[key]);
   const line = p => [
-    p.attempts > 0 ? `${p.completions}/${p.attempts}, ${whole(p.passing_yards)} yds, ${p.passing_tds} TD, ${p.passing_interceptions} int` : null,
-    p.carries > 0 ? `${p.carries} car, ${whole(p.rushing_yards)} yds, ${p.rushing_tds} TD` : null,
-    p.receptions > 0 || p.targets > 0 ? `${p.receptions}${isNum(p.targets) ? `/${p.targets}` : ""} rec, ${whole(p.receiving_yards)} yds, ${p.receiving_tds} TD` : null,
+    p.attempts > 0 || p.passing_yards ? `${p.completions}/${p.attempts}, ${whole(p.passing_yards)} yds, ${p.passing_tds} TD, ${p.passing_interceptions} int` : null,
+    p.carries > 0 || p.rushing_yards || p.rushing_tds > 0 ? `${p.carries} car, ${whole(p.rushing_yards)} yds, ${p.rushing_tds} TD` : null,
+    p.receptions > 0 || p.targets > 0 || p.receiving_yards || p.receiving_tds > 0 ? `${p.receptions}${isNum(p.targets) ? `/${p.targets}` : ""} rec, ${whole(p.receiving_yards)} yds, ${p.receiving_tds} TD` : null,
+    p.two_point_conversions > 0 ? `${p.two_point_conversions} two-point` : null,
+    p.fumbles_lost > 0 ? `${p.fumbles_lost} fumble lost` : null,
+    p.fumble_recovery_tds > 0 ? `${p.fumble_recovery_tds} fumble recovery TD` : null,
   ].filter(Boolean).join("; ");
   const roster = (abbr, team) => `<div><h4>${esc(abbr)}</h4>${dataTable([["Player"], ["Line"], ["PPR", true]],
     players.filter(p => p.team === team).map(p => [playerLink(p.player_id, p.player_name, p.position_group, gt.season), line(p), fixed(p.ppr_points)]))}</div>`;

@@ -39,7 +39,7 @@
   --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
   --body: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --text-scale: 1.25;   /* the Settings section's text size (125% by default); every font size is a multiple of it */
+  --text-scale: 1.1;   /* the Settings section's text size (110% by default); every font size is a multiple of it */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -87,8 +87,9 @@ details.left-out ul { margin: 6px 0 0; padding-left: 18px; }
 .settings-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 10px 0 6px; }
 .settings-fields .field { flex: 0 1 calc(170px * var(--text-scale)); }
 
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin-bottom: 18px; overflow-x: auto; }
-.tabs button { flex: none; white-space: nowrap; font: 600 calc(13px * var(--text-scale)) var(--body); padding: 8px 16px; margin-bottom: -1px; color: var(--ink-2);
+/* tabs wrap and the line under them is drawn inside: no scrollbar either way */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; box-shadow: inset 0 -1px var(--rule); margin-bottom: 18px; }
+.tabs button { flex: none; white-space: nowrap; font: 600 calc(13px * var(--text-scale)) var(--body); padding: 8px 16px; color: var(--ink-2);
   background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
@@ -176,7 +177,7 @@ table.data.health-table td:last-child { white-space: normal; min-width: 220px; }
 }
 :root[data-theme="ember"] .facts > span:not(.times) b { font: 400 calc(17px * var(--text-scale))/1.3 "Codystar", var(--mono); -webkit-text-stroke: 0.5px currentColor; }
 :root[data-theme="ember"] .card { border-color: rgba(255, 255, 255, 0.07); border-radius: 18px; background: linear-gradient(180deg, #1d1a16, var(--surface) 120px); }
-:root[data-theme="ember"] .tabs { border-bottom: 0; gap: 8px; padding-bottom: 2px; }
+:root[data-theme="ember"] .tabs { box-shadow: none; gap: 8px; padding-bottom: 2px; }
 :root[data-theme="ember"] .tabs button {
   display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 9px 18px; border-radius: 999px;
   border: 1px solid transparent; background: rgba(255, 255, 255, 0.035);
@@ -487,6 +488,7 @@ details.card > summary h2 { display: inline; font-size: calc(18px * var(--text-s
 /* One-panel views: two columns where there is room, one where there is not. */
 .pc-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(calc(380px * var(--text-scale)), 100%), 1fr)); gap: 12px 32px; align-items: start; }
 .pc-columns > div { min-width: 0; }
+.pc-columns.stacked > div:last-child > .pc-scale { display: none; }   /* one color key is enough in one column */
 @container (max-width: 849px) { .pc-below { grid-template-columns: minmax(0, 1fr); } .pc-below > .pc-usage { margin-top: 0; } }
 /* Under two panels side by side, usage is one panel wide and centred: each hand's bars sit under its panel. */
 @container (min-width: 752px) { .pc.both > .pc-usage { width: calc((100% - 32px) / 2); margin-inline: auto; } }
@@ -648,7 +650,7 @@ window.pageSettings = (() => {
         firacode: ["Fira Code", '"Fira Code", Menlo, monospace', "Fira+Code:wght@400;500;600;700"],
         sourcecode: ["Source Code Pro", '"Source Code Pro", Menlo, monospace', "Source+Code+Pro:wght@400;500;600;700"],
       } },
-    size: { label: "Text size (%)", variable: "--text-scale", fallback: 125, number: SIZE },
+    size: { label: "Text size (%)", variable: "--text-scale", fallback: 110, number: SIZE },
     theme: { label: "Theme", fallback: "parchment",
       options: { system: ["Match the computer", ""], light: ["Light", "light"], dark: ["Dark", "dark"],
         ...Object.fromEntries(Object.entries(THEMES).map(([id, [name]]) => [id, [name, id]])) } },
@@ -1005,6 +1007,17 @@ function esc(s) {
 // ---------------------------------------------------------------- data loading
 const fileCache = new Map();
 const columnCache = new Map();
+/** Puts ``used`` last in the cache and drops the least recently used other columns until the cache fits ``budget``. */
+function keepRecent(cache, used, budget, droppable) {
+  for (const [key, values] of used) { cache.delete(key); cache.set(key, values); }
+  let cells = 0;
+  for (const values of cache.values()) cells += values.length;
+  for (const [key, values] of cache) {
+    if (cells <= budget) break;
+    if (used.has(key) || !droppable(key)) continue;
+    cache.delete(key); cells -= values.length;
+  }
+}
 
 const fileUrl = name => new URL(`${DATA.folder}/${encodeURIComponent(name)}`, location.href).href;
 
@@ -1080,7 +1093,9 @@ function normalise(v, role, zoned = false) {
 async function loadColumns(meta, names) {
   if (meta.spec) return loadModelColumns(meta, names);
   const key = n => `${meta.table}|${n}`;
-  const missing = names.filter(n => !columnCache.has(key(n)));
+  // held here: another draw may drop one from the cache while this one waits for its file
+  const held = new Map(names.filter(n => columnCache.has(key(n))).map(n => [n, columnCache.get(key(n))]));
+  const missing = names.filter(n => !held.has(n));
   if (missing.length) {
     const roles = Object.fromEntries(meta.columns.map(c => [c.name, c.role]));
     const zoned = Object.fromEntries(meta.columns.map(c => [c.name, isZoned(c.type)]));
@@ -1104,10 +1119,12 @@ async function loadColumns(meta, names) {
     }
     for (const n of missing) {
       if (out[n].length !== meta.rows) throw new Error(`${meta.table}.${n}: read ${out[n].length.toLocaleString()} values for ${meta.rows.toLocaleString()} rows.`);
-      columnCache.set(key(n), out[n]);
+      held.set(n, out[n]);
     }
   }
-  return Object.fromEntries(names.map(n => [n, columnCache.get(key(n))]));
+  keepRecent(columnCache, new Map([...held].map(([n, values]) => [key(n), values])), CELL_BUDGET,
+    k => TABLES.get(k.split("|")[0])?.files?.length > 0);   // a query's columns cannot be read again
+  return Object.fromEntries(names.map(n => [n, held.get(n)]));
 }
 
 // ---------------------------------------------------------------- statistics
@@ -1567,6 +1584,14 @@ function pickDefault(field, taken) {
   const wanted = field.prefer ? preferred.find(c => c.role === field.prefer && !TIME_PATTERN.test(c.name)) : null;   // a pivot's rows start from a category, not the first date
   return (wanted || preferred[0] || pool[0] || {}).name || "";
 }
+const CELL_BUDGET = 40_000_000;   // values the page can hold at once: far more than this closes the tab
+const columnCapacity = table => Math.max(1, Math.floor(CELL_BUDGET / Math.max(1, table.rows)));
+/** How many columns Rows shows of ``table`` by default: its order column and two filters still fit beside them. */
+const columnsThatFit = table => Math.max(1, columnCapacity(table) - 3);
+function tooWideMessage(table, names) {
+  const most = columnCapacity(table);
+  return names.length > most ? `${table.table} has ${table.rows.toLocaleString()} rows: the page can read ${most} of its columns at once and this view needs ${names.length}. Choose fewer under “Columns”, remove a filter, or query it on the Data tab.` : "";
+}
 function ensureFields() {
   const chart = CHARTS[state.chart];
   const taken = [];
@@ -1583,7 +1608,7 @@ function ensureFields() {
       const key = `${f.id}_${state.chart}`;
       let list = (state.fields[key] || []).filter(n => { const i = columnInfo(n); return i && f.roles.includes(i.role); });
       if (f.all && (state.fields[`${key}_table`] !== state.table || !list.length)) {
-        list = columnsWithRole(f.roles).map(c => c.name);   // Rows starts with every column of the table
+        list = columnsWithRole(f.roles).map(c => c.name).slice(0, columnsThatFit(meta()));   // Rows starts with every column that fits
         state.fields[`${key}_table`] = state.table;
       } else if (list.length < 2) {
         const pool = columnsWithRole(f.roles);
@@ -1915,20 +1940,26 @@ function neededNames() {
   return [...needed].filter(n => columnInfo(n));
 }
 
+/** Why there is nothing to draw, told to the reader: not a fault, so not logged as one. */
+class ChartMessage extends Error {}
+
 async function render() {
-  saveState();
+  const token_ = renderToken + 1;
+  try { await drawChart(); } finally { if (token_ === renderToken) saveState(); }   // after drawing: a choice that closes the tab is not restored
+}
+async function drawChart() {
   const token_ = ++renderToken;
   const m = meta();
   const f = state.fields;
   const names = neededNames();
-  const missing = missingColumnMessage();
-  if (missing) {
+  const missing = missingColumnMessage(), tooWide = missing ? "" : tooWideMessage(m, names);
+  if (missing || tooWide) {
     destroyChart(); lastOut = null;
-    $("chart-title").textContent = `${CHARTS[state.chart].label} needs a column this table does not have`;
+    $("chart-title").textContent = tooWide ? "Too many columns to show at once" : `${CHARTS[state.chart].label} needs a column this table does not have`;
     $("chart-note").textContent = "";
     $("sql").textContent = "";
     renderLegend(null);
-    setStatus(missing, true);
+    setStatus(missing || tooWide, true);
     return;
   }
   const files = m.files.length;
@@ -1954,6 +1985,8 @@ async function render() {
     if (!(o.facet && FACETABLE.has(state.chart))) clearFacets();
     if (!(o.playBy && PLAYABLE.has(state.chart))) stopPlay();
     const out = o.facet && FACETABLE.has(state.chart) ? await drawFacets(keep) : o.playBy && PLAYABLE.has(state.chart) ? drawPlayFrame(cols, keep) : drawWithOptions(cols, keep);
+    if (state.chart === "table" && columnCapacity(m) < m.columns.length)
+      out.note = `${out.note || ""} · a table this long fits ${columnCapacity(m)} of its ${m.columns.length} columns at once, filtered ones included: choose which under “Columns”`;
     if (token_ !== renderToken) return;
     $("chart-title").textContent = out.title;
     $("chart-note").textContent = out.note || "";
@@ -1969,7 +2002,7 @@ async function render() {
     renderLegend(out.legend);
     renderSummary(out.cols || cols, keep, out.summaryColumns || names);
   } catch (e) {
-    console.error(e);
+    if (!(e instanceof ChartMessage)) console.error(e);
     destroyChart(); lastOut = null; $("chart-notice").hidden = true;
     $("chart-title").textContent = "Nothing to draw";
     $("chart-note").textContent = "";
@@ -2031,7 +2064,7 @@ function categoryCells(cols, keep, { x = state.fields.x, y = state.fields.y, agg
   const info = columnInfo(x), xs = cols[x], agg = AGGREGATIONS[aggKey], ys = aggKey === "count" ? null : cols[y];
   const g = splitOn ? splitValues(cols) : null;
   const rows = keep.filter(i => xs[i] !== null);
-  if (!rows.length) throw new Error(`No values of ${x} pass the filters.`);
+  if (!rows.length) throw new ChartMessage(`No values of ${x} pass the filters.`);
   const cats = categoryLabels(xs, rows, info.role, maxCats);
   const catIndex = new Map(cats.keys.map((k, i) => [k, i]));
   const groups = g ? groupKeys(g, rows) : { shown: [null], index: new Map([[null, 0]]) };
@@ -2068,7 +2101,7 @@ const DRAW = {
     const g = splitValues(cols);
     let splitGroups = null;
     let vals = keep.filter(i => finite(xs[i]));
-    if (!vals.length) throw new Error(`No values of ${f.x} pass the filters.`);
+    if (!vals.length) throw new ChartMessage(`No values of ${f.x} pass the filters.`);
     const sorted = sortedNumbers((domainRows || vals).map(i => xs[i]));   // bins come from every panel's rows when panels share a domain
     let lo = sorted[0], hi = sorted[sorted.length - 1];
     if (f.trim) { lo = quantileSorted(sorted, 0.01); hi = quantileSorted(sorted, 0.99); vals = vals.filter(i => xs[i] >= lo && xs[i] <= hi); }
@@ -2143,7 +2176,7 @@ const DRAW = {
     const xInfo = columnInfo(f.x);
     const xNum = xInfo.role === "date" ? `epoch_ms(CAST(${q(f.x)} AS TIMESTAMP))` : q(f.x);   // a date is milliseconds on the page
     const rows = keep.filter(i => finite(xs[i]) && finite(ys[i]));
-    if (!rows.length) throw new Error(`No rows have both ${f.x} and ${f.y}.`);
+    if (!rows.length) throw new ChartMessage(`No rows have both ${f.x} and ${f.y}.`);
     const cap = Math.max(200, Math.min(20000, Number(f.points) || 4000));
     let sample = rows;
     if (rows.length > cap) {           // deterministic sample: a seeded shuffle, the first `cap`
@@ -2218,7 +2251,7 @@ const DRAW = {
     const compareOn = !!(ys && o.compare && cols[o.compare] && !g);
     const weights = f.agg === "mean" && o.weight && cols[o.weight] ? cols[o.weight] : null;
     const rows = keep.filter(i => finite(xs[i]));
-    if (!rows.length) throw new Error(`No values of ${f.x} pass the filters.`);
+    if (!rows.length) throw new ChartMessage(`No values of ${f.x} pass the filters.`);
     const { key, keyLabel, sqlKey } = timeKey(rows, xs, info, f.x, f.bucket);
     const groups = g ? groupKeys(g, rows) : { shown: [null], index: new Map([[null, 0]]) };
     const nSeries = compareOn ? 2 : groups.shown.length;
@@ -2246,7 +2279,7 @@ const DRAW = {
     }).filter(p => p.y !== null));
     const sizes = cells.flatMap(cell => [...cell.values()].map(v => countFinite(v)));
     const droppedSeries = transformPoints(series, mode);
-    if (mode === "index" && series.every(pts => !pts.length)) throw new Error("Every series starts at 0 or has no first value, so it cannot be indexed.");
+    if (mode === "index" && series.every(pts => !pts.length)) throw new ChartMessage("Every series starts at 0 or has no first value, so it cannot be indexed.");
     let anyThin = false;
     const datasets = series.map((data, k) => {
       const gk = compareOn ? (k ? o.compare : f.y) : groups.shown[k];
@@ -2407,7 +2440,7 @@ const DRAW = {
   box(cols, keep) {
     const f = state.fields, ys = cols[f.y], xs = f.x ? cols[f.x] : null;
     const rows = keep.filter(i => finite(ys[i]) && (!xs || xs[i] !== null));
-    if (!rows.length) throw new Error(`No values of ${f.y} pass the filters.`);
+    if (!rows.length) throw new ChartMessage(`No values of ${f.y} pass the filters.`);
     const xInfo = xs ? columnInfo(f.x) : null;
     const cats = xs ? categoryLabels(xs, rows, xInfo.role) : { keys: ["All rows"], total: 1, label: k => k };
     const index = new Map(cats.keys.map((k, i) => [k, i]));
@@ -2448,7 +2481,7 @@ const DRAW = {
 
   corr(cols, keep) {
     const names = state.fields.cols_corr.filter(n => cols[n]);
-    if (names.length < 2) throw new Error("Choose at least two numeric columns.");
+    if (names.length < 2) throw new ChartMessage("Choose at least two numeric columns.");
     const vecs = names.map(n => keep.map(i => cols[n][i]));
     const matrix = names.map((_, a) => names.map((_, b) => a === b ? { r: 1, n: vecs[a].filter(finite).length } : pearson(vecs[a], vecs[b])));
     const pos = token("--pos-rgb"), neg = token("--neg-rgb");
@@ -3021,10 +3054,14 @@ $("options-body").addEventListener("change", e => {
   render();
 });
 
+const COLUMN_OPTIONS = ["weight", "compare", "facet", "playBy"];
+/** The column options a chart type reads: a choice left over from another type reads nothing. */
+function columnOptions(chart, opts) {
+  return COLUMN_OPTIONS.filter(id => opts[id] && OPTION_SPECS.find(spec => spec.id === id).charts.includes(chart)).map(id => opts[id]);
+}
 /** The columns the chart's options read beyond its own fields. */
 function extraColumns() {
-  const o = state.opts, out = [];
-  for (const name of [o.weight, o.compare, o.facet, o.playBy]) if (name && columnInfo(name)) out.push(name);
+  const o = state.opts, out = columnOptions(state.chart, o).filter(name => columnInfo(name));
   if (state.chart === "line" && o.gameNumber) { const s = gameNumberSpec(); if (s) out.push(s.season, s.team, s.time, s.key); }
   return out;
 }
@@ -3202,7 +3239,7 @@ function drawRound(cols, keep) {
   const p = partsOf(c, Math.max(2, Math.min(8, Number(f.top) || 6)));
   const foldedNote = partsNote(c, p);
   if (shape === "polarArea") p.parts = p.parts.filter(x => !x.other);   // the area of a folded “Other” cannot be compared with a single value
-  if (!p.parts.length) throw new Error(`No positive ${measureTitle(f).toLowerCase()} to divide among the values of ${f.x}.`);
+  if (!p.parts.length) throw new ChartMessage(`No positive ${measureTitle(f).toLowerCase()} to divide among the values of ${f.x}.`);
   const colors = partColors(p.parts);
   showSurface("chart"); destroyChart();
   const opts = roundOptions();
@@ -3221,7 +3258,7 @@ function drawFunnel(cols, keep) {
   const f = state.fields, c = categoryCells(cols, keep, { splitOn: false, maxCats: Infinity });
   const p = partsOf(c, Math.max(2, Math.min(12, Number(f.top) || 8)));
   const parts = p.parts.filter(x => !x.other), first = parts[0]?.value, color = seriesColor(0, 1);
-  if (!parts.length) throw new Error(`No positive ${measureTitle(f).toLowerCase()} to draw as stages.`);
+  if (!parts.length) throw new ChartMessage(`No positive ${measureTitle(f).toLowerCase()} to draw as stages.`);
   const share = (i, base) => (base ? `${(100 * parts[i].value / base).toFixed(1)}%` : "—");
   showSurface("chart"); destroyChart();
   const opts = baseOptions({ yTitle: measureTitle(f), indexAxis: "y" });
@@ -3243,7 +3280,7 @@ function drawWaterfall(cols, keep) {
   const f = state.fields, c = categoryCells(cols, keep, { splitOn: false });
   const { cats, rows, values, counts } = c;
   const order = categoryOrder(cats, values[0], f.sort).filter(i => finite(values[0][i]));
-  if (!order.length) throw new Error(`No values of ${measureTitle(f).toLowerCase()} by ${f.x} to add up.`);
+  if (!order.length) throw new ChartMessage(`No values of ${measureTitle(f).toLowerCase()} by ${f.x} to add up.`);
   let run = 0;
   const steps = order.map(i => { const start = run; run += values[0][i]; return { label: cats.label(cats.keys[i]), change: values[0][i], start, end: run, n: counts[0][i] }; });
   const bars = [...steps, { label: "Total", change: run, start: 0, end: run, total: true, n: steps.reduce((s, x) => s + x.n, 0) }];
@@ -3265,7 +3302,7 @@ function drawWaterfall(cols, keep) {
 function drawPareto(cols, keep) {
   const f = state.fields, c = categoryCells(cols, keep, { splitOn: false, maxCats: Infinity });
   const p = partsOf(c, Math.max(2, Math.min(40, Number(f.top) || 12)));
-  if (!p.parts.length) throw new Error(`No positive ${measureTitle(f).toLowerCase()} to rank.`);
+  if (!p.parts.length) throw new ChartMessage(`No positive ${measureTitle(f).toLowerCase()} to rank.`);
   const parts = p.parts; let run = 0;
   const cumulative = parts.map(x => (run += x.value, 100 * run / p.total)), color = seriesColor(0, 1), line = seriesColor(1, 2);
   showSurface("chart"); destroyChart();
@@ -3311,7 +3348,7 @@ function drawCombo(cols, keep) {
 function drawRadar(cols, keep) {
   const f = state.fields, c = categoryCells(cols, keep, { maxCats: Math.max(3, Math.min(12, Number(f.top) || 8)) });
   const { cats, groups, g, rows, values } = c, order = categoryOrder(cats, values[0], "label"), color = k => seriesColor(k, groups.shown.length);
-  if (cats.keys.length < 3) throw new Error(`${f.x} has ${cats.keys.length} value${cats.keys.length === 1 ? "" : "s"}: a radar needs at least 3 spokes.`);
+  if (cats.keys.length < 3) throw new ChartMessage(`${f.x} has ${cats.keys.length} value${cats.keys.length === 1 ? "" : "s"}: a radar needs at least 3 spokes.`);
   showSurface("chart"); destroyChart();
   const opts = roundOptions(); opts.scales = { r: radialScale() };
   opts.plugins.tooltip.callbacks = { label: t => `${t.dataset.label}: ${fmt(t.raw)}` };
@@ -3333,7 +3370,7 @@ function drawArea(cols, keep) {
   const f = state.fields, layout = CHARTS[state.chart].fixed.layout, stacked = ["stack", "percent", "stream"].includes(layout);
   const info = columnInfo(f.x), xs = cols[f.x], agg = AGGREGATIONS[f.agg], ys = f.agg === "count" ? null : cols[f.y];
   const g = splitValues(cols), rows = keep.filter(i => finite(xs[i]));
-  if (!rows.length) throw new Error(`No values of ${f.x} pass the filters.`);
+  if (!rows.length) throw new ChartMessage(`No values of ${f.x} pass the filters.`);
   const { key, keyLabel, sqlKey } = timeKey(rows, xs, info, f.x, f.bucket);
   const groups = g ? groupKeys(g, rows) : { shown: [null], index: new Map([[null, 0]]), total: 1 };
   const cells = groups.shown.map(() => new Map());
@@ -3382,9 +3419,9 @@ const splitKeySql = () => `concat_ws('${SPLIT_JOIN}', ${state.fields.group.map(n
 // ---- slope (the first and last period) and bump (the rank in every period)
 function periodCells(cols, keep) {
   const f = state.fields, g = splitValues(cols);
-  if (!g) throw new Error("Split by a column: each of its values becomes a line.");
+  if (!g) throw new ChartMessage("Split by a column: each of its values becomes a line.");
   const c = categoryCells(cols, keep, {});
-  if (c.cats.keys.length < 2) throw new Error(`${f.x} has only one value, so there is nothing to compare.`);
+  if (c.cats.keys.length < 2) throw new ChartMessage(`${f.x} has only one value, so there is nothing to compare.`);
   return c;
 }
 function drawSlope(cols, keep) {
@@ -3422,12 +3459,12 @@ function drawBump(cols, keep) {
 function drawBubble(cols, keep) {
   const f = state.fields, agg = AGGREGATIONS[f.agg], xs = cols[f.x], mx = cols[f.mx], my = cols[f.my], ms = f.ms ? cols[f.ms] : null;
   const rows = keep.filter(i => xs[i] !== null && finite(mx[i]) && finite(my[i]) && (!ms || finite(ms[i])));
-  if (!rows.length) throw new Error("No rows have a category, an X value and a Y value (and a size).");
+  if (!rows.length) throw new ChartMessage("No rows have a category, an X value and a Y value (and a size).");
   const cats = categoryLabels(xs, rows, columnInfo(f.x).role), at = new Map(cats.keys.map((k, i) => [k, i]));
   const cells = cats.keys.map(() => ({ x: [], y: [], s: [] }));
   for (const i of rows) { const c = at.get(xs[i]); if (c === undefined) continue; cells[c].x.push(mx[i]); cells[c].y.push(my[i]); cells[c].s.push(ms ? ms[i] : 1); }
   const points = cells.map((c, i) => ({ label: cats.label(cats.keys[i]), x: agg.fn(c.x), y: agg.fn(c.y), size: c.s.reduce((s, v) => s + v, 0), n: c.x.length })).filter(p => finite(p.x) && finite(p.y) && p.size > 0);
-  if (!points.length) throw new Error("No bubble has an X, a Y and a size above zero.");
+  if (!points.length) throw new ChartMessage("No bubble has an X, a Y and a size above zero.");
   const biggest = Math.max(...points.map(p => p.size)), radius = p => chartPx(4 + 22 * Math.sqrt(p.size / biggest)), color = seriesColor(0, 1);
   showSurface("chart"); destroyChart();
   const opts = baseOptions({ xTitle: `${agg.label} of ${f.mx}`, yTitle: `${agg.label} of ${f.my}`, xType: "linear" });
@@ -3451,7 +3488,7 @@ function niceCeiling(v) { const m = 10 ** Math.floor(Math.log10(Math.abs(v) || 1
 function drawGauge(cols, keep) {
   const f = state.fields, agg = AGGREGATIONS[f.agg], ys = f.agg === "count" ? null : cols[f.y];
   const value = overallValue(cols, keep, agg, ys);
-  if (!finite(value)) throw new Error(`There is no ${measureTitle(f).toLowerCase()} for these rows.`);
+  if (!finite(value)) throw new ChartMessage(`There is no ${measureTitle(f).toLowerCase()} for these rows.`);
   const max = Number(f.max) > 0 ? Number(f.max) : niceCeiling(Math.max(value, 0) * 1.05 || 1), shown = Math.min(Math.max(value, 0), max);
   const color = seriesColor(0, 1);
   showSurface("chart"); destroyChart();
@@ -3464,7 +3501,7 @@ function drawGauge(cols, keep) {
 }
 function drawKpi(cols, keep) {
   const f = state.fields, agg = AGGREGATIONS[f.agg], ys = f.agg === "count" ? null : cols[f.y], g = splitValues(cols);
-  if (!keep.length) throw new Error("No rows pass the filters.");
+  if (!keep.length) throw new ChartMessage("No rows pass the filters.");
   const cards = [], one = (label, rows) => cards.push({ label, value: fmt(overallValue(cols, rows, agg, ys)), n: ys ? countFinite(rows.map(i => ys[i])) : rows.length, raw: overallValue(cols, rows, agg, ys) });
   let groups = null;
   if (g) {
@@ -3642,7 +3679,7 @@ function pathSql(names, f) {
 function pathNames(f, max) { return [f.x, ...f.group].slice(0, max); }
 function pathSetup(cols, keep, max) {
   const f = state.fields, names = pathNames(f, max), { cells, used, skipped } = pathTotals(cols, keep, names, f.agg === "count" ? null : f.y);
-  if (!cells.length) throw new Error(`No positive ${measureTitle(f).toLowerCase()} for ${names.join(" and ")}.`);
+  if (!cells.length) throw new ChartMessage(`No positive ${measureTitle(f).toLowerCase()} for ${names.join(" and ")}.`);
   return { f, names, cells, used, skipped, note: `${noteRows(used)}${skipped ? ` · ${skipped.toLocaleString()} rows with a missing value left out` : ""}` };
 }
 const pathTable = (names, cells) => () => ({ head: [...names, "value", "n"], rows: cells.map(c => [...c.key.map((k, i) => nameOf(names[i], k)), c.value, c.n]) });
@@ -3706,7 +3743,7 @@ function drawSunburst(cols, keep) {
 // ---- Sankey: the flow of the measure from one column to the next
 function drawSankey(cols, keep) {
   const { f, names, cells, note } = pathSetup(cols, keep, 4);
-  if (names.length < 2) throw new Error("Pick at least one column under “Then to”: the flow runs from the first column to the next.");
+  if (names.length < 2) throw new ChartMessage("Pick at least one column under “Then to”: the flow runs from the first column to the next.");
   const limit = Math.max(2, Math.min(12, Number(f.top) || 8)), labels = names.map(() => new Map());
   names.forEach((_, c) => {
     const sums = new Map(); for (const cell of cells) sums.set(cell.key[c], (sums.get(cell.key[c]) || 0) + cell.value);
@@ -3743,7 +3780,7 @@ function drawSankey(cols, keep) {
 // ---- packed bubbles, waffle and word cloud: one category each, sized by its total
 function categoryTotals(cols, keep, limit) {
   const f = state.fields, c = categoryCells(cols, keep, { splitOn: false, maxCats: Infinity }), p = partsOf(c, limit);
-  if (!p.parts.length) throw new Error(`No positive ${measureTitle(f).toLowerCase()} for the values of ${f.x}.`);
+  if (!p.parts.length) throw new ChartMessage(`No positive ${measureTitle(f).toLowerCase()} for the values of ${f.x}.`);
   return { f, c, p };
 }
 function drawPacked(cols, keep) {
@@ -3789,7 +3826,7 @@ function drawWordCloud(cols, keep) {
 // ---- Marimekko: column widths are the category totals, the segments in each are shares
 function drawMarimekko(cols, keep) {
   const f = state.fields, c = categoryCells(cols, keep, { maxCats: Math.max(2, Math.min(20, Number(f.top) || 12)) }), { cats, groups, g, rows, values } = c;
-  if (!g) throw new Error("Pick the column that makes the segments under “Segments”.");
+  if (!g) throw new ChartMessage("Pick the column that makes the segments under “Segments”.");
   const order = categoryOrder(cats, cats.keys.map((_, i) => values.reduce((s, v) => s + (finite(v[i]) ? v[i] : 0), 0)), "value");
   const totals = order.map(i => values.reduce((s, v) => s + (finite(v[i]) ? v[i] : 0), 0)).filter(t => t > 0), grand = totals.reduce((s, t) => s + t, 0), color = k => seriesColor(k, groups.shown.length);
   showSurface("chart"); destroyChart();
@@ -3837,8 +3874,8 @@ function drawBullet(cols, keep) {
 // ---- population pyramid and dumbbell: two or more values of one column, side by side
 function sideCells(cols, keep, need) {
   const f = state.fields, c = categoryCells(cols, keep, {});
-  if (!c.g) throw new Error("Pick the column whose values become the sides under “Sides”.");
-  if (c.groups.shown.length < need) throw new Error(`${splitLabel()} has only one value in these rows.`);
+  if (!c.g) throw new ChartMessage("Pick the column whose values become the sides under “Sides”.");
+  if (c.groups.shown.length < need) throw new ChartMessage(`${splitLabel()} has only one value in these rows.`);
   return c;
 }
 function drawPyramid(cols, keep) {
@@ -3875,7 +3912,7 @@ function drawDumbbell(cols, keep) {
 // ---- strip plot: every value as a point, spread sideways so they do not overlap
 function drawStrip(cols, keep) {
   const f = state.fields, xs = cols[f.x], ys = cols[f.y], rows = keep.filter(i => xs[i] !== null && finite(ys[i]));
-  if (!rows.length) throw new Error(`No rows have both a ${f.x} and a ${f.y}.`);
+  if (!rows.length) throw new ChartMessage(`No rows have both a ${f.x} and a ${f.y}.`);
   const cats = categoryLabels(xs, rows, columnInfo(f.x).role, 20);
   cats.keys.sort(compareKeys);
   const at = new Map(cats.keys.map((k, i) => [k, i])), CAP = 4000, stride = Math.max(1, Math.ceil(rows.length / CAP));
@@ -3893,14 +3930,14 @@ function drawStrip(cols, keep) {
 // ---- control chart (statistical process control) and the high-low / candlestick charts over steps of time
 function steps(cols, keep, { wantOrder = false, measured = true } = {}) {
   const f = state.fields, info = columnInfo(f.x), xs = cols[f.x], ys = f.y && (!measured || f.agg !== "count") ? cols[f.y] : null, rows = keep.filter(i => finite(xs[i]));
-  if (!rows.length) throw new Error(`No values of ${f.x} pass the filters.`);
+  if (!rows.length) throw new ChartMessage(`No values of ${f.x} pass the filters.`);
   const { key, keyLabel, sqlKey } = timeKey(rows, xs, info, f.x, f.bucket), cells = new Map();
   for (const i of (wantOrder ? [...rows].sort((a, b) => xs[a] - xs[b] || ys[a] - ys[b]) : rows)) { const k = key(xs[i]); let v = cells.get(k); if (!v) cells.set(k, v = []); v.push(ys ? ys[i] : 1); }
   return { f, rows, cells, keys: [...cells.keys()].sort((a, b) => a - b), keyLabel, sqlKey, ys };
 }
 function drawSpc(cols, keep) {
   const { f, rows, cells, keys, keyLabel, sqlKey, ys } = steps(cols, keep), agg = AGGREGATIONS[f.agg], values = keys.map(k => agg.fn(cells.get(k)));
-  if (keys.length < 8) throw new Error(`Only ${keys.length} steps: a control chart needs at least 8. Pick a finer step.`);
+  if (keys.length < 8) throw new ChartMessage(`Only ${keys.length} steps: a control chart needs at least 8. Pick a finer step.`);
   const lim = controlLimits(values), out = values.map(v => finite(v) && (v > lim.upper || v < lim.lower)), color = seriesColor(0, 1), alarm = `rgb(${token("--neg-rgb")})`;
   showSurface("chart"); destroyChart();
   const opts = baseOptions({ xTitle: f.x, yTitle: measureTitle(f), xType: "linear" }); opts.scales.x.ticks.callback = v => keyLabel(v);
@@ -3934,7 +3971,7 @@ function drawHighLow(cols, keep) {
 // ---- Gantt: one bar for each item, from its first start to its last end
 function drawGantt(cols, keep) {
   const f = state.fields, xs = cols[f.x], starts = cols[f.start], ends = cols[f.end], rows = keep.filter(i => xs[i] !== null && finite(starts[i]) && finite(ends[i]));
-  if (!rows.length) throw new Error(`No rows have a ${f.x}, a ${f.start} and a ${f.end}.`);
+  if (!rows.length) throw new ChartMessage(`No rows have a ${f.x}, a ${f.start} and a ${f.end}.`);
   const spans = new Map();
   for (const i of rows) { const s = spans.get(xs[i]); if (s) { s.start = Math.min(s.start, starts[i]); s.end = Math.max(s.end, ends[i]); s.n++; } else spans.set(xs[i], { key: xs[i], start: starts[i], end: ends[i], n: 1 }); }
   const limit = Math.max(2, Math.min(40, Number(f.top) || 25)), all = [...spans.values()].sort((a, b) => a.start - b.start || compareKeys(a.key, b.key)), list = all.slice(0, limit), color = seriesColor(0, 1);
@@ -3952,7 +3989,7 @@ function drawGantt(cols, keep) {
 // ---- calendar heatmap: a square for each day, a row of weeks for each year
 function drawCalendar(cols, keep) {
   const f = state.fields, agg = AGGREGATIONS[f.agg], xs = cols[f.x], ys = f.agg === "count" ? null : cols[f.y], rows = keep.filter(i => finite(xs[i]));
-  if (!rows.length) throw new Error(`No dates in ${f.x} pass the filters.`);
+  if (!rows.length) throw new ChartMessage(`No dates in ${f.x} pass the filters.`);
   const days = new Map();
   for (const i of rows) { const d = Math.floor(xs[i] / 86400000) * 86400000; let v = days.get(d); if (!v) days.set(d, v = []); v.push(ys ? ys[i] : 1); }
   const values = new Map([...days].map(([d, v]) => [d, { value: agg.fn(v), n: ys ? countFinite(v) : v.length }])), years = [...new Set([...days.keys()].map(d => new Date(d).getUTCFullYear()))].sort((a, b) => b - a).slice(0, Math.max(1, Math.min(6, Math.floor(((surface.box.clientHeight || chartFit()) - 30) / (6 * 9))))).sort((a, b) => a - b);
@@ -4006,8 +4043,16 @@ function drawWithOptions(cols, keep) {
 
 // -------- chart tools: copy the numbers, download the picture, brush a range (ideas 129, 132, 133)
 let lastOut = null;   // what the chart on show returned, for the buttons under it
+/** A value as CSV text. A spreadsheet runs text that starts like a formula, so that gets an apostrophe; numbers are
+ *  written with the 15 digits a double holds reliably, which drops noise such as 94.37500000000001. */
+function csvValue(v) {
+  if (Number.isNaN(v)) return "";
+  if (typeof v === "number") return String(Number.isInteger(v) ? v : Number(v.toPrecision(15)));
+  const text = String(v);
+  return /^[=+\-@\t\r]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text;
+}
 function csvText(t) {
-  const cell = v => { const s = v === null || v === undefined ? "" : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const cell = v => { const s = v === null || v === undefined ? "" : csvValue(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [t.head, ...t.rows].map(r => r.map(cell).join(",")).join("\n") + "\n";
 }
 function markdownText(t) {
@@ -4235,7 +4280,7 @@ function placeSvg(svg, legendHtml = "") {
 DRAW.heat = function (cols, keep) {
   const f = state.fields, xs = cols[f.x], ys = cols[f.y], zs = f.z ? cols[f.z] : null;
   const rows = keep.filter(i => finite(xs[i]) && finite(ys[i]));
-  if (!rows.length) throw new Error(`No rows have both ${f.x} and ${f.y}.`);
+  if (!rows.length) throw new ChartMessage(`No rows have both ${f.x} and ${f.y}.`);
   const bins = Math.max(5, Math.min(100, Number(f.bins) || 30));
   const range = values => { let lo = Infinity, hi = -Infinity; for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; } return { lo, hi, w: +(((hi - lo) / bins) || 1).toPrecision(15) }; };
   const rx = range(rows.map(i => xs[i])), ry = range(rows.map(i => ys[i]));
@@ -4287,7 +4332,7 @@ function hexCell(ux, uy, dx, dy) {
 DRAW.hex = function (cols, keep) {
   const f = state.fields, xs = cols[f.x], ys = cols[f.y], xInfo = columnInfo(f.x);
   const rows = keep.filter(i => finite(xs[i]) && finite(ys[i]));
-  if (!rows.length) throw new Error(`No rows have both ${f.x} and ${f.y}.`);
+  if (!rows.length) throw new ChartMessage(`No rows have both ${f.x} and ${f.y}.`);
   let xlo = Infinity, xhi = -Infinity, ylo = Infinity, yhi = -Infinity;
   for (const i of rows) { if (xs[i] < xlo) xlo = xs[i]; if (xs[i] > xhi) xhi = xs[i]; if (ys[i] < ylo) ylo = ys[i]; if (ys[i] > yhi) yhi = ys[i]; }
   if (xhi === xlo) xhi = xlo + 1;
@@ -4329,7 +4374,7 @@ const DENSITY_GRID = 80, DENSITY_MAX_ROWS = 20000, VIOLIN_MAX_GROUPS = 12;
 DRAW.violin = function (cols, keep) {
   const f = state.fields, ys = cols[f.y], xs = f.x ? cols[f.x] : null;
   const rows = keep.filter(i => finite(ys[i]) && (!xs || xs[i] !== null));
-  if (!rows.length) throw new Error(`No values of ${f.y} pass the filters.`);
+  if (!rows.length) throw new ChartMessage(`No values of ${f.y} pass the filters.`);
   const xInfo = xs ? columnInfo(f.x) : null;
   const cats = xs ? categoryLabels(xs, rows, xInfo.role) : { keys: ["All rows"], total: 1, label: k => k };
   const keys = cats.keys.slice(0, VIOLIN_MAX_GROUPS).sort(compareKeys);
@@ -4391,10 +4436,11 @@ DRAW.violin = function (cols, keep) {
 /** Inverse of a symmetric positive-definite matrix by Gauss-Jordan elimination, or null when it is (nearly) singular. */
 function invertMatrix(a) {
   const n = a.length, m = a.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+  const tiny = 1e-9 * Math.max(...a.map((row, i) => Math.abs(row[i])));   // relative: the diagonal grows with the rows
   for (let c = 0; c < n; c++) {
     let p = c;
     for (let r = c + 1; r < n; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r;
-    if (Math.abs(m[p][c]) < 1e-10) return null;
+    if (!(Math.abs(m[p][c]) > tiny)) return null;
     [m[c], m[p]] = [m[p], m[c]];
     const d = m[c][c];
     for (let j = 0; j < 2 * n; j++) m[c][j] /= d;
@@ -4402,7 +4448,7 @@ function invertMatrix(a) {
   }
   return m.map(row => row.slice(n));
 }
-const pText = p => (p < 0.0001 ? "< 0.0001" : p.toFixed(4));
+const pText = p => (!Number.isFinite(p) ? "–" : p < 0.0001 ? "< 0.0001" : p.toFixed(4));
 /** OLS of ``y`` on the columns ``x`` (arrays of equal length, no missing values): coefficients, errors, t, p, R². */
 function olsFit(names, x, y) {
   const n = y.length, p = names.length;
@@ -4413,7 +4459,7 @@ function olsFit(names, x, y) {
   const A = Array.from({ length: p }, (_, i) => Array.from({ length: p }, (_, j) => { let s = 0; for (let r = 0; r < n; r++) s += z[i][r] * z[j][r]; return s; }));
   const bvec = z.map(c => { let s = 0; for (let r = 0; r < n; r++) s += c[r] * (y[r] - my); return s; });
   const inv = invertMatrix(A);
-  if (!inv) return { error: "The predictors are collinear (one is a combination of the others), so the coefficients are not defined." };
+  if (!inv || inv.some((row, i) => !(row[i] > 0))) return { error: "The predictors are collinear (one is a combination of the others), so the coefficients are not defined." };
   const bz = inv.map(row => row.reduce((s, v, j) => s + v * bvec[j], 0));
   let sse = 0, sst = 0;
   for (let r = 0; r < n; r++) { let fit = my; for (let j = 0; j < p; j++) fit += bz[j] * z[j][r]; sse += (y[r] - fit) ** 2; sst += (y[r] - my) ** 2; }
@@ -4434,9 +4480,9 @@ function olsFit(names, x, y) {
 DRAW.regression = function (cols, keep) {
   const f = state.fields, ys = cols[f.y];
   const preds = (f.cols_regression || []).filter(n => n !== f.y && cols[n]);
-  if (!preds.length) throw new Error("Choose at least one predictor other than the outcome.");
+  if (!preds.length) throw new ChartMessage("Choose at least one predictor other than the outcome.");
   const rows = keep.filter(i => finite(ys[i]) && preds.every(n => finite(cols[n][i])));
-  if (rows.length <= preds.length + 1) throw new Error(`Only ${rows.length} rows have every column; a regression with ${preds.length} predictors needs more than ${preds.length + 1}.`);
+  if (rows.length <= preds.length + 1) throw new ChartMessage(`Only ${rows.length} rows have every column; a regression with ${preds.length} predictors needs more than ${preds.length + 1}.`);
   const fit = olsFit(preds, preds.map(n => rows.map(i => cols[n][i])), rows.map(i => ys[i]));
   destroyChart(); showSurface("heatmap");
   const sqlTerms = [`count(*) AS n`, `sum(${q(f.y)}) AS "sum_${f.y}"`, `sum(${q(f.y)} * ${q(f.y)}) AS "ss_${f.y}"`];
@@ -4470,9 +4516,9 @@ DRAW.pivot = function (cols, keep) {
   const rowFields = [f.r1, f.r2].filter(Boolean), across = f.c1 || "";
   const label = (name, i) => { const v = cols[name][i]; return v === null ? "(missing)" : columnInfo(name).role === "date" ? fmtDate(v) : String(v); };
   const rows = keep;
-  if (!rows.length) throw new Error("No rows pass the filters.");
+  if (!rows.length) throw new ChartMessage("No rows pass the filters.");
   const needsValues = !["count", "sum", "mean", "min", "max", "sd"].includes(f.agg);
-  if (needsValues && rows.length > 500000) throw new Error(`${agg.label} needs every value kept: pick Count, Sum, Mean, Minimum, Maximum or SD for more than 500,000 rows.`);
+  if (needsValues && rows.length > 500000) throw new ChartMessage(`${agg.label} needs every value kept: pick Count, Sum, Mean, Minimum, Maximum or SD for more than 500,000 rows.`);
   const stats = new Map();   // key "r1|r2|c" with PIVOT_ALL for a total -> a running summary
   const bump = (key, y) => {
     let s = stats.get(key);
@@ -4511,7 +4557,7 @@ DRAW.pivot = function (cols, keep) {
   };
   const colKeys = across ? [...colCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, PIVOT_MAX_COLUMNS).map(e => e[0]).sort(compareKeys) : [];
   const lines = [...rowKeys.values()].sort((a, b) => compareKeys(a[0], b[0]) || (a[1] === undefined ? 0 : compareKeys(a[1], b[1])));
-  if (lines.length > PIVOT_MAX_ROWS) throw new Error(`${lines.length.toLocaleString()} row groups: pick columns with fewer distinct values (at most ${PIVOT_MAX_ROWS}).`);
+  if (lines.length > PIVOT_MAX_ROWS) throw new ChartMessage(`${lines.length.toLocaleString()} row groups: pick columns with fewer distinct values (at most ${PIVOT_MAX_ROWS}).`);
   const heads = [...colKeys, PIVOT_ALL];
   const fmtCell = v => (v === null ? "" : f.agg === "count" ? v.toLocaleString() : fmt(v));
   const shades = lines.flatMap(([r1, r2]) => (across ? colKeys : [PIVOT_ALL]).map(c => value(`${r1}\u0001${r2 ?? ""}\u0001${c}`))).filter(finite);
@@ -5474,8 +5520,8 @@ function csvField(text) {
 }
 /** UTF-8 with a byte-order mark (so Excel reads accented names), a missing value as an empty field. */
 function csvFile({ columns, rows }) {
-  const parts = [`﻿${columns.map(c => csvField(c.name)).join(",")}\r\n`];
-  const cell = (c, v) => v === null || v === undefined ? "" : c.role === "date" && typeof v === "number" ? exportDate(v, c.type) : csvField(String(v));
+  const parts = [`﻿${columns.map(c => csvField(csvValue(c.name))).join(",")}\r\n`];
+  const cell = (c, v) => v === null || v === undefined ? "" : c.role === "date" && typeof v === "number" ? exportDate(v, c.type) : csvField(csvValue(v));
   for (let start = 0; start < rows; start += 10000) {
     let part = "";
     for (let i = start; i < Math.min(rows, start + 10000); i++) part += `${columns.map(c => cell(c, c.values[i])).join(",")}\r\n`;
@@ -5663,8 +5709,10 @@ const library = {
 // address. localStorage still holds a copy, and is all there is when the server keeps no store (Python's http.server).
 // Each change is sent as a change (what was added or removed) to the store's latest lists, so a tab left open on
 // another port does not put back what was since removed, nor drop what was since added.
-const SHARED_MARK_KEY = "nfl-analysis-shared-v1";   // the id of the store this address's own lists went into
-const shared = { on: false, queue: Promise.resolve() };
+const SHARED_MARK_KEY = "nfl-analysis-shared-v2";   // the id of the store this address's own lists went into
+// One key per change the store has not taken: tabs that each rewrote a shared array would drop one another's.
+const PENDING_PREFIX = "nfl-analysis-pending-v2:";   // + time, count, random: { key, list, op, name, entry, over | at, shown }
+const shared = { none: false, queue: Promise.resolve() };   // none: this server keeps no store
 
 const readJson = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; } };
 const writeJson = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; } };
@@ -5673,11 +5721,11 @@ const queryList = list => Array.isArray(list) ? list.filter(e => e && typeof e.n
 const CHARTS_KEY = "nfl-analysis-charts-v1";   // [{ name, spec, shown, at }]
 const chartList = list => Array.isArray(list) ? list.filter(e => e && typeof e.name === "string" && e.spec && typeof e.spec === "object" && typeof e.at === "string") : [];
 const localCharts = () => chartList(readJson(CHARTS_KEY, []));
-/** This address's saved charts added to the store's: the same name and chart once; a name kept with another chart gets a number. */
-function mergeCharts(stored, own) {
+/** This address's items added to the store's: the same content under its name (numbered or not) once; else a free number. */
+function mergeLists(stored, own, content) {
   const out = [...stored];
   for (const entry of own) {
-    if (out.some(e => e.name === entry.name && sameJson(e.spec, entry.spec))) continue;
+    if (out.some(e => (e.name === entry.name || e.name.replace(/ \(\d+\)$/, "") === entry.name) && sameJson(content(e), content(entry)))) continue;
     let name = entry.name;
     for (let n = 2; out.some(e => e.name === name); n++) name = `${entry.name} (${n})`;
     out.push({ ...entry, name });
@@ -5688,91 +5736,139 @@ const localQueries = () => queryList(readJson(SAVED_KEY, []));
 
 async function fetchShared() {
   const answer = await fetch("/__state__", { cache: "no-store" });
-  if (!answer.ok) throw new Error(`the store answered ${answer.status}`);
+  if (!answer.ok) throw Object.assign(new Error(`the store answered ${answer.status}`), { status: answer.status });
   return answer.json();
 }
 async function putShared(name, value) {
   const answer = await fetch(`/__state__/${name}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
-  if (!answer.ok) throw new Error(`the store answered ${answer.status}`);
+  if (!answer.ok) throw Object.assign(new Error(`the store answered ${answer.status}`), { status: answer.status });
   return (await answer.json()).id;
 }
 
-/** This address's queries added to the store's: the same name and SQL once; a name kept with other SQL gets a number. */
-function mergeQueries(stored, own) {
-  const out = [...stored];
-  for (const entry of own) {
-    if (out.some(e => e.name === entry.name && e.sql === entry.sql)) continue;
-    let name = entry.name;
-    for (let n = 2; out.some(e => e.name === name); n++) name = `${entry.name} (${n})`;
-    out.push({ ...entry, name });
+const SHARED_LISTS = {
+  "saved-queries": { key: SAVED_KEY, local: localQueries, clean: queryList, content: e => e.sql, redraw: () => renderLibrary(), note: "library-note" },
+  "saved-charts": { key: CHARTS_KEY, local: localCharts, clean: chartList, content: e => e.spec, redraw: () => { renderBoardList(); renderBoard(); }, note: "board-note" },
+};
+const pendingChanges = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+  .filter(key => key.startsWith(PENDING_PREFIX)).sort().map(key => readJson(key, null)).filter(Boolean);
+const dropChanges = changes => changes.forEach(c => localStorage.removeItem(c.key));
+/** Stores every change, or none of them. */
+function keepChanges(changes) {
+  if (changes.every(c => writeJson(c.key, c))) return true;
+  dropChanges(changes);
+  return false;
+}
+let changeCount = 0;
+/** One change to a list, and the version (``at``, or ``over`` for a put) it was made on. A delete or a hide carries no
+    item, so it cannot put an older version back. */
+function change(list, op, entry, over) {
+  const key = `${PENDING_PREFIX}${Date.now()}-${String(++changeCount).padStart(6, "0")}-${Math.random().toString(36).slice(2, 8)}`;
+  const what = op === "delete" ? { at: entry.at } : op === "show" ? { shown: entry.shown, at: entry.at } : { entry, over };
+  return { key, list, op, name: entry.name, ...what };
+}
+const byName = list => [...list].sort((a, b) => a.name.localeCompare(b.name));
+/** A list with changes applied in order: "put" saves under a name; "delete" removes the version that was deleted, not a
+    newer one; "show" only shows or hides; "restore" (Undo) puts an item back unless the name has been taken again. */
+function applyChanges(list, changes) {
+  const items = new Map(list.map(e => [e.name, e])), unseen = new Map();   // newer items a late put went over
+  for (const { op, name, entry, at, over, shown } of changes) {
+    const held = items.get(name);
+    if (op === "delete") {
+      if (held?.at !== at) continue;
+      if (unseen.has(name)) items.set(name, unseen.get(name)); else items.delete(name);   // its writer never saw that one
+      unseen.delete(name);
+    } else if (op === "show") { if (held) items.set(name, { ...held, shown }); }
+    else if (op === "put" || !held) {
+      if (held && held.at !== over && held.at !== entry.at && !unseen.has(name)) unseen.set(name, held);
+      items.set(name, entry);
+    }
   }
-  return out;
+  return [...items.values()];
 }
-/** Apply one change (the list before and after it) to the store's latest list, matching entries by `idOf`. */
-function applyChange(latest, before, after, idOf) {
-  const was = new Map(before.map(v => [idOf(v), v])), now = new Map(after.map(v => [idOf(v), v]));
-  const gone = [...was.keys()].filter(id => !now.has(id));
-  const changed = after.filter(v => !was.has(idOf(v)) || !sameJson(was.get(idOf(v)), v));
-  const drop = new Set([...gone, ...changed.map(idOf)]);
-  return [...latest.filter(v => !drop.has(idOf(v))), ...changed];
+/** What writing ``after`` over ``before`` changes. ``added`` is "restore" for Undo. */
+function changesBetween(list, before, after, added = "put") {
+  const was = new Map(before.map(e => [e.name, e])), names = new Set(after.map(e => e.name));
+  const op = (old, e) => !old ? added : sameJson({ ...old, shown: e.shown }, e) ? "show" : "put";
+  return [...before.filter(e => !names.has(e.name)).map(e => change(list, "delete", e)),
+    ...after.filter(e => !sameJson(was.get(e.name), e)).map(e => change(list, op(was.get(e.name), e), e, was.get(e.name)?.at))];
 }
-/** Bring the page's copy in line with the store. On the first visit from this address (or to a new store) this
-    address's own lists are merged in first, so nothing saved on one port alone is lost. */
-async function syncShared(state) {
-  let queries = queryList(state.values["saved-queries"]), charts = chartList(state.values["saved-charts"]);
+/** Writes one of the shared lists and queues what changed. False, with nothing written, if the browser cannot hold both. */
+function writeShared(list, after, added) {
+  const { key, local } = SHARED_LISTS[list], before = local();
+  if (!writeJson(key, after)) return false;   // the list first: a deletion frees the room its change needs
+  if (shared.none && readJson(SHARED_MARK_KEY, null) === null) return true;   // no store seen yet: a first visit takes the list
+  if (!keepChanges(changesBetween(list, before, after, added))) { writeJson(key, before); return false; }
+  sync();
+  return true;
+}
+/** Brings the store and the page into step: reads the store, applies the queued changes and writes it back. */
+async function flush(draw) {
+  const state = await fetchShared();
   if (state.id === null || readJson(SHARED_MARK_KEY, null) !== state.id) {
-    queries = mergeQueries(queries, localQueries());
-    charts = mergeCharts(charts, localCharts());
-    await putShared("saved-queries", queries);
-    writeJson(SHARED_MARK_KEY, await putShared("saved-charts", charts));
+    // A first visit: this address's own lists go in too, so nothing saved on one port alone is lost. Queued changes stay
+    // for the names changed on the store's own version; the rest are dropped, and their items go in beside the store's.
+    const earlier = pendingChanges(), kept = new Set(), own = [];
+    for (const [list, { local, clean, content }] of Object.entries(SHARED_LISTS)) {
+      const held = clean(state.values[list]), was = new Map(held.map(e => [e.name, e.at]));
+      const made = earlier.filter(c => c.list === list);
+      const on = new Set(made.filter(c => was.has(c.name) && was.get(c.name) === (c.op === "put" ? c.over : c.at)).map(c => c.name));
+      made.filter(c => on.has(c.name)).forEach(c => kept.add(c.key));
+      own.push(...mergeLists(held, local().filter(e => !on.has(e.name)), content).slice(held.length).map(e => change(list, "put", e)));
+    }
+    if (!keepChanges(own)) throw new Error("this browser’s storage is full");   // before any list is overwritten
+    dropChanges(earlier.filter(c => !kept.has(c.key)));
+    ["nfl-analysis-shared-v1", "nfl-analysis-pending-v1"].forEach(key => localStorage.removeItem(key));
+    writeJson(SHARED_MARK_KEY, state.id);   // from here on the queue holds all this address adds
   }
-  return { queries, charts };
+  const sending = pendingChanges(), stored = {}, sent = [], refused = new Map();
+  let id = state.id;
+  for (const [list, { clean }] of Object.entries(SHARED_LISTS)) {
+    const held = clean(state.values[list]), changes = sending.filter(c => c.list === list);
+    const wanted = applyChanges(held, changes);
+    stored[list] = held;
+    try {
+      if (!sameJson(wanted, held)) id = await putShared(list, wanted);
+      stored[list] = wanted;
+      sent.push(...changes);
+    } catch (e) { refused.set(list, e.status); console.warn("NFL Analysis: the shared store was not updated.", e); }
+  }
+  // no await from here on: a change made while the store was being written is still queued, and goes on top
+  dropChanges(sent);
+  const left = pendingChanges();
+  for (const [list, { key, local, redraw, note }] of Object.entries(SHARED_LISTS)) {
+    const now = applyChanges(stored[list], left.filter(c => c.list === list));
+    if (!sameJson(byName(now), byName(local()))) { writeJson(key, now); if (draw) redraw(); }
+    if (refused.has(list)) sayUnsent(note, refused.get(list));
+  }
+  if (refused.size) return;
+  if (id !== null) writeJson(SHARED_MARK_KEY, id);
+  document.querySelectorAll(".not-sent").forEach(note => note.remove());
 }
-async function openShared() {
-  try {
-    const { queries, charts } = await syncShared(await fetchShared());
-    writeJson(SAVED_KEY, queries);
-    writeJson(CHARTS_KEY, charts);
-    shared.on = true;
-  } catch (e) { /* no store here (or it failed): this address's own lists */ }
-}
-/** Runs store work one step at a time; a failure is reported and leaves the page's copy as it is. */
-function sharedStep(work) {
-  shared.queue = shared.queue.then(work).catch(e => console.warn("NFL Analysis: the shared store was not updated.", e));
-}
-function pushQueries(before, after) {
-  sharedStep(async () => {
-    const latest = queryList((await fetchShared()).values["saved-queries"]);
-    const merged = applyChange(latest, before, after, e => e.name);
-    await putShared("saved-queries", merged);
-    if (!sameJson(merged, localQueries())) { writeJson(SAVED_KEY, merged); renderLibrary(); }
+/** Runs one flush at a time, this origin's other tabs included; a failure leaves the queue and the page as they are. */
+function sync(draw = true) {
+  const run = () => navigator.locks ? navigator.locks.request("nfl-analysis-store", () => flush(draw)) : flush(draw);
+  shared.queue = shared.queue.then(run).then(() => { shared.none = false; }).catch(e => {
+    shared.none = e.status === 404;   // no store here at all: stop asking on focus
+    console.warn("NFL Analysis: the shared store was not updated.", e);
+    for (const list of new Set(pendingChanges().map(c => c.list))) sayUnsent(SHARED_LISTS[list].note);
   });
+  return shared.queue;
 }
-function pushCharts(before, after) {
-  sharedStep(async () => {
-    const latest = chartList((await fetchShared()).values["saved-charts"]);
-    const merged = applyChange(latest, before, after, e => e.name);
-    await putShared("saved-charts", merged);
-    if (!sameJson(merged, localCharts())) { writeJson(CHARTS_KEY, merged); renderBoardList(); renderBoard(); }
-  });
+/** Adds one warning to a note, after what the page has written there. */
+function say(noteId, text) {
+  $(noteId).querySelector(".not-sent")?.remove();
+  $(noteId).insertAdjacentHTML("beforeend", ` <span class="not-sent">${text}</span>`);
 }
-function writeCharts(after) {
-  const before = localCharts();
-  writeJson(CHARTS_KEY, after);
-  if (shared.on) pushCharts(before, after);
-}
-/** Picks up what another tab or port changed, when this tab is looked at again. */
-function refreshShared() {
-  if (!shared.on) return;
-  sharedStep(async () => {
-    const { queries, charts } = await syncShared(await fetchShared());
-    if (!sameJson(queries, localQueries())) { writeJson(SAVED_KEY, queries); renderLibrary(); }
-    if (!sameJson(charts, localCharts())) { writeJson(CHARTS_KEY, charts); renderBoardList(); renderBoard(); }
-  });
-}
+const sayUnsent = (noteId, status) => say(noteId, `Kept in this browser only: ${status === 413
+  ? "the shared store is full. Delete a saved item to make room."
+  : "the shared store did not take the change. It is sent once the store takes it."}`);
+const writeCharts = (after, added) => writeShared("saved-charts", after, added);
+/** Once Undo has reached the store: calls ``note`` if the store turned out to hold a newer item of that name. */
+const noteIfNewer = (local, entry, note) => shared.queue.then(() => { if (local().some(e => e.name === entry.name && e.at !== entry.at)) note(); });
+const refreshShared = () => { if (!shared.none || pendingChanges().length) sync(); };
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshShared(); });
 window.addEventListener("focus", refreshShared);
-await openShared();
+await sync(false);   // the store's lists, before the page draws them
 
 function readStored(key) {
   try {
@@ -5780,11 +5876,8 @@ function readStored(key) {
     return Array.isArray(list) ? list.filter(e => e && typeof e.sql === "string" && typeof e.at === "string") : [];
   } catch (e) { return []; }
 }
-function writeStored(key, list) {
-  const before = key === SAVED_KEY && shared.on ? localQueries() : null;
-  try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { return false; }
-  if (before) pushQueries(before, queryList(list));
-  return true;
+function writeStored(key, list, added) {
+  return key === SAVED_KEY ? writeShared("saved-queries", queryList(list), added) : writeJson(key, list);
 }
 const savedQueries = () => readStored(SAVED_KEY).filter(e => typeof e.name === "string").sort((a, b) => a.name.localeCompare(b.name));
 const runHistory = () => readStored(HISTORY_KEY);
@@ -5868,9 +5961,9 @@ function saveQuery() {
 function removeStored(key, gone, text) {
   const list = readStored(key);
   library.removed = { key, entries: list.filter(gone) };
-  writeStored(key, list.filter(e => !gone(e)));
+  const stored = writeStored(key, list.filter(e => !gone(e)));
   renderLibrary();
-  libraryNote(text, true);
+  libraryNote(stored ? text : "Not deleted: the browser’s storage is full.", stored);
 }
 function undoRemove() {
   if (!library.removed) return;
@@ -5879,10 +5972,12 @@ function undoRemove() {
   const back = entries.filter(e => !now.some(n => key === SAVED_KEY ? n.name === e.name : n.at === e.at));
   const list = [...now, ...back];
   if (key === HISTORY_KEY) list.sort((a, b) => b.at.localeCompare(a.at));
-  const stored = writeStored(key, list);
+  const stored = writeStored(key, list, "restore");
   if (stored) library.removed = null;
   renderLibrary();
-  libraryNote(stored ? "Put back." : "The browser would not store it again.", !stored);
+  const newer = "Saved again since: the newer one stays.";
+  libraryNote(!stored ? "The browser would not store it again." : back.length < entries.length ? newer : "Put back.", !stored);
+  if (stored && back.length) noteIfNewer(localQueries, back[0], () => libraryNote(newer));
 }
 
 function startLibrary() {
@@ -7334,23 +7429,26 @@ function makeSurface(holder, boxClass) {
 }
 const disposeSurface = surf => { if (surf.chart) { surf.chart.destroy(); surf.chart = null; } };
 
-/**
- * Draw ``spec`` on ``surf``. ``extraFilters`` are added to the spec's own; with ``shareDomain`` the bins of every
- * panel come from the rows that pass the spec's own filters only, so panels are comparable.
- */
 /** The columns a stored chart names that its table no longer has. */
 function missingColumns(spec) {
   const has = new Set(TABLES.get(spec.table).columns.map(c => c.name));
   const named = CHARTS[spec.chart].fields.flatMap(f => f.kind === "column" ? [spec.fields[f.id]] : f.kind === "group" ? [spec.fields[f.id]].flat()
     : f.kind === "columns" ? spec.fields[`${f.id}_${spec.chart}`] || [] : []);
-  return [...named, ...spec.filters.map(f => f.column)].filter(name => name && !has.has(name));
+  return [...named, ...(spec.filters || []).map(f => f.column), ...columnOptions(spec.chart, spec.opts || {})].filter(name => name && !has.has(name));
 }
-async function drawSpec(spec, surf, { extraFilters = [], shareDomain = false } = {}) {
+/**
+ * Draw ``spec`` on ``surf``. ``extraFilters`` are added to the spec's own; with ``shareDomain`` the bins of every
+ * panel come from the rows that pass the spec's own filters only, so panels are comparable.
+ */
+async function drawSpec(spec, surf, { extraFilters = [], shareDomain = false, admit } = {}) {
   const s = structuredClone(spec), own = (s.filters || []).length;
   s.filters = [...(s.filters || []), ...extraFilters];
   const gone = missingColumns(s);
-  if (gone.length) throw new Error(`${gone[0]} is no longer a column of ${s.table}.`);   // never draw another in its place
+  if (gone.length) throw new ChartMessage(`${gone[0]} is no longer a column of ${s.table}.`);   // never draw another in its place
   const names = withSpec(s, surf, () => { ensureFields(); return neededNames(); });
+  const tooWide = tooWideMessage(TABLES.get(s.table), names);
+  if (tooWide) throw new ChartMessage(extraFilters.length ? `${tooWide} Clearing the linked selection frees columns too.` : tooWide);
+  admit?.(TABLES.get(s.table), names);
   const cols = await loadColumns(TABLES.get(s.table), names);
   if (s.opts?.markers) await loadFirstGames();
   return withSpec(s, surf, () => {
@@ -7378,12 +7476,12 @@ function shareAxes(charts) {
 }
 async function drawFacets(keep) {
   const o = state.opts, column = o.facet, info = columnInfo(column);
-  if (state.fields.group.length) throw new Error("Small multiples cannot be combined with a split: clear the split, or choose no small multiples.");
+  if (state.fields.group.length) throw new ChartMessage("Small multiples cannot be combined with a split: clear the split, or choose no small multiples.");
   const values = (await loadColumns(meta(), [column]))[column];
   const present = [...new Set(keep.map(i => values[i]).filter(v => v !== null && v !== undefined))];
-  if (present.length < 2) throw new Error(`${column} has fewer than two values among the rows passing the filters.`);
-  if (present.length > MAX_FACETS) throw new Error(`${column} has ${present.length} values; small multiples draw at most ${MAX_FACETS} panels. Filter it, or choose a column with fewer values.`);
-  if (info.role === "category" && present.some(v => String(v).includes(","))) throw new Error(`${column} has values with commas, which a filter cannot select one at a time.`);
+  if (present.length < 2) throw new ChartMessage(`${column} has fewer than two values among the rows passing the filters.`);
+  if (present.length > MAX_FACETS) throw new ChartMessage(`${column} has ${present.length} values; small multiples draw at most ${MAX_FACETS} panels. Filter it, or choose a column with fewer values.`);
+  if (info.role === "category" && present.some(v => String(v).includes(","))) throw new ChartMessage(`${column} has values with commas, which a filter cannot select one at a time.`);
   present.sort((a, b) => (typeof a === "number" ? a - b : String(a).localeCompare(String(b))));
   const spec = specOf(); spec.opts.facet = "";
   clearFacets(); destroyChart(); showSurface("none");
@@ -7402,7 +7500,7 @@ async function drawFacets(keep) {
     else { disposeSurface(d.surf); d.surf.box.hidden = true; d.figure.insertAdjacentHTML("beforeend", `<div class="facet-message">No chart: ${esc(d.error.message || String(d.error))}</div>`); }
   }
   const good = done.filter(d => d.out);
-  if (!good.length) throw new Error(done[0].error?.message || "No panel could be drawn.");
+  if (!good.length) throw done[0].error ?? new ChartMessage("No panel could be drawn.");
   shareAxes(good.map(d => d.surf.chart).filter(Boolean));
   const first = good[0].out;
   return {
@@ -7450,10 +7548,10 @@ function histogramPeak(cols, keep, frames, by) {
 }
 function drawPlayFrame(cols, keep) {
   const o = state.opts, by = cols[o.playBy];
-  if (state.chart === "scatter" && o.style === "hex") throw new Error("Play works on points, not hexagons: set “Draw the points as” to Points.");
+  if (state.chart === "scatter" && o.style === "hex") throw new ChartMessage("Play works on points, not hexagons: set “Draw the points as” to Points.");
   const frames = sortedNumbers([...new Set(keep.filter(i => finite(by[i])).map(i => by[i]))]);
-  if (frames.length < 2) throw new Error(`${o.playBy} has fewer than two values among the rows passing the filters.`);
-  if (frames.length > MAX_FRAMES) throw new Error(`${o.playBy} has ${frames.length} values; play shows at most ${MAX_FRAMES} frames. Choose a column with fewer values, for example season.`);
+  if (frames.length < 2) throw new ChartMessage(`${o.playBy} has fewer than two values among the rows passing the filters.`);
+  if (frames.length > MAX_FRAMES) throw new ChartMessage(`${o.playBy} has ${frames.length} values; play shows at most ${MAX_FRAMES} frames. Choose a column with fewer values, for example season.`);
   if (play.by !== o.playBy) { play.by = o.playBy; play.index = 0; stopPlay(); }
   play.index = Math.max(0, Math.min(frames.length - 1, play.index));
   const value = frames[play.index], saved = state.filters;
@@ -7553,6 +7651,14 @@ function renderBoardList() {
 }
 
 function describeFilters(list) { return list.length ? ` · linked filters: ${describeBrush(list)}` : ""; }
+/** Every card of the board keeps the columns it drew, so together they stay within what the page can hold. */
+function admitCard(card, table, names) {
+  card.cells = new Map(names.map(n => [`${table.table}|${n}`, table.rows]));
+  const held = new Map([...board.cards.values()].flatMap(c => [...(c.cells || [])]));   // a column two cards draw is held once
+  if ([...held.values()].reduce((sum, rows) => sum + rows, 0) <= CELL_BUDGET) return;
+  card.cells = null;
+  throw new ChartMessage("the other charts on the board already hold as many values as the page can. Hide one to show this.");
+}
 async function drawCard(card) {
   const spec = structuredClone(card.entry.spec), table = spec.table;
   spec.opts = { ...spec.opts, facet: "", playBy: "" };   // a card is one chart
@@ -7561,7 +7667,7 @@ async function drawCard(card) {
     : [];
   const token_ = ++card.token, own = board.brushes.get(card.entry.name) || [];
   try {
-    const out = await drawSpec(spec, card.surf, { extraFilters: linked });
+    const out = await drawSpec(spec, card.surf, { extraFilters: linked, admit: (held, names) => admitCard(card, held, names) });
     if (token_ !== card.token) { if (card.removed) disposeSurface(card.surf); return; }   // a removed card's late chart is destroyed
     card.foot.innerHTML = `${esc(out.note || "")}${describeFilters(linked)}` + (own.length ? ` · brushed here: ${describeBrush(own)} <button type="button" class="link" data-clear>clear</button>` : "");
   } catch (e) {
@@ -7603,24 +7709,31 @@ function openChart(spec) {
     boardNote(`Cannot open this chart: ${TABLES.has(spec.table) ? `there is no “${esc(String(spec.chart))}” chart type` : `${esc(String(spec.table))} is not in this snapshot`}.`);
     return false;
   }
-  Object.assign(state, structuredClone(spec), {});
+  const gone = missingColumns(spec);
+  if (gone.length) {
+    boardNote(`Cannot open this chart: ${esc(String(gone[0]))} is no longer a column of ${esc(spec.table)}.`);
+    return false;
+  }
+  Object.assign(state, { filters: [] }, structuredClone(spec));
   state.opts = { ...OPT_DEFAULTS, ...(spec.opts || {}) };
+  for (const id of COLUMN_OPTIONS) if (state.opts[id] && !columnInfo(state.opts[id])) state.opts[id] = "";   // left over, and the column is gone
   renderControls(); render();
   return true;
 }
+const BOARD_FULL = "Not saved: this browser’s storage is full. Delete a saved chart or clear the query history.";
 function setShown(name, shown) {
-  const list = localCharts();
-  writeCharts(list.map(e => (e.name === name ? { ...e, shown } : e)));
+  if (!writeCharts(localCharts().map(e => (e.name === name ? { ...e, shown } : e)))) boardNote(BOARD_FULL);
   renderBoardList(); renderBoard();
 }
 function startBoard() {
   renderBoardList(); renderBoard();
+  addEventListener("storage", e => { if (e.key === CHARTS_KEY) { renderBoardList(); renderBoard(); } });
   $("board-save").addEventListener("click", () => {
     const name = $("board-name").value.trim();
     if (!name) { boardNote("Type a name first."); return; }
     const list = localCharts(), had = list.some(e => e.name === name);
-    writeCharts([...list.filter(e => e.name !== name), { name, spec: specOf(), shown: true, at: new Date().toISOString() }]);
-    boardNote(had ? `Replaced “${esc(name)}”.` : `Saved “${esc(name)}” and put it on the board.`);
+    const stored = writeCharts([...list.filter(e => e.name !== name), { name, spec: specOf(), shown: true, at: new Date().toISOString() }]);
+    boardNote(!stored ? BOARD_FULL : had ? `Replaced “${esc(name)}”.` : `Saved “${esc(name)}” and put it on the board.`);
     renderBoardList(); renderBoard();
   });
   $("board-link").addEventListener("change", () => { if (!$("board-link").checked) board.brushes.clear(); drawBoard(); });
@@ -7632,22 +7745,29 @@ function startBoard() {
     if (e.target.matches("[data-open]")) { if (openChart(entry.spec)) $("board-name").value = name; }   // a chart that cannot open must not be saved over by its name
     else if (e.target.matches("[data-delete]")) {
       board.removed = entry;
-      writeCharts(localCharts().filter(x => x.name !== name));
-      boardNote(`Deleted “${esc(name)}”. <button type="button" class="link" data-undo>Undo</button>`);
+      const stored = writeCharts(localCharts().filter(x => x.name !== name));
+      boardNote(stored ? `Deleted “${esc(name)}”. <button type="button" class="link" data-undo>Undo</button>` : "Not deleted: this browser’s storage is full.");
       renderBoardList(); renderBoard();
     }
   });
   $("board-note").addEventListener("click", e => {
     if (!e.target.matches("[data-undo]") || !board.removed) return;
     const back = board.removed; board.removed = null;
-    writeCharts([...localCharts().filter(x => x.name !== back.name), back]);
-    boardNote(`Put back “${esc(back.name)}”.`);
+    const taken = localCharts().some(x => x.name === back.name);
+    const stored = taken || writeCharts([...localCharts(), back], "restore");
+    if (!stored) board.removed = back;
+    const newer = `“${esc(back.name)}” has been saved again: the newer one stays.`;
+    boardNote(!stored ? BOARD_FULL : taken ? newer : `Put back “${esc(back.name)}”.`);
+    if (stored && !taken) noteIfNewer(localCharts, back, () => boardNote(newer));
     renderBoardList(); renderBoard();
   });
   $("board-grid").addEventListener("click", e => {
     const figure = e.target.closest("figure"); if (!figure) return;
     const name = figure.dataset.name, entry = localCharts().find(x => x.name === name);
-    if (e.target.matches("[data-card-open]") && entry) { if (openChart(entry.spec)) $("board-name").value = name; window.scrollTo({ top: $("chart-card").offsetTop - 12, behavior: "smooth" }); }
+    if (e.target.matches("[data-card-open]") && entry) {
+      if (openChart(entry.spec)) { $("board-name").value = name; window.scrollTo({ top: $("chart-card").offsetTop - 12, behavior: "smooth" }); }
+      else $("board-note").scrollIntoView({ block: "center", behavior: "smooth" });   // the reason it did not open
+    }
     else if (e.target.matches("[data-card-hide]")) setShown(name, false);
     else if (e.target.matches("[data-clear]")) { board.brushes.delete(name); drawBoard(entry?.spec.table); }
   });
