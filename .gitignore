@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.idea/
+.DS_Store
+.env
+.claude/
+
+# data, warehouse and generated dashboard files
+data/
+*.duckdb
+*.duckdb.wal
+dashboards/nfl_analysis_parquet/
+dashboards/nfl_analysis_parquet.staging/
+dashboards/nfl_analysis_dashboard.html
+dashboards/nfl_analysis_data.json

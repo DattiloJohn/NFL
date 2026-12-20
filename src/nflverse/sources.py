@@ -1,0 +1,136 @@
+"""Registry of the nflverse release files the warehouse ingests.
+
+Each :class:`Source` is one bronze table built from the files of one GitHub release of
+https://github.com/nflverse/nflverse-data. ``first_season`` is where the release's files start
+(measured 2026-12-19; column-level coverage is documented in docs/markdown/README.md).
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict
+
+FIRST_SEASON: Final[int] = 1999
+"""1999 is loaded as burn-in for rolling and rating features; analysis starts at 2000."""
+
+
+class Source(BaseModel):
+    """One bronze table and the release files it is loaded from."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    table: str
+    release_tag: str
+    file_pattern: str
+    """Regular expression a release file name must match in full."""
+    key: tuple[str, ...] = ()
+    """Columns identifying one row; empty when the source publishes no usable key."""
+    season_from_file: bool = False
+    """Add ``file_season`` from the file name, for a release whose rows lack their season."""
+
+    @property
+    def qualified_table(self) -> str:
+        """The bronze table name."""
+        return f"bronze.{self.table}"
+
+
+def _seasonal(prefix: str) -> str:
+    return rf"{prefix}_(\d{{4}})\.parquet"
+
+
+def _single(name: str) -> str:
+    return rf"{name}\.parquet"
+
+
+SOURCES: Final[tuple[Source, ...]] = (
+    Source(
+        table="nfl_games",
+        release_tag="schedules",
+        file_pattern=_single("games"),
+        key=("game_id",),
+    ),
+    Source(
+        table="nfl_plays",
+        release_tag="pbp",
+        file_pattern=_seasonal("play_by_play"),
+        key=("game_id", "play_id"),
+    ),
+    Source(
+        table="nfl_player_week_stats",
+        release_tag="stats_player",
+        file_pattern=_seasonal("stats_player_week"),
+        key=("player_id", "season", "week"),
+    ),
+    Source(
+        table="nfl_team_week_stats",
+        release_tag="stats_team",
+        file_pattern=_seasonal("stats_team_week"),
+        key=("team", "season", "week"),
+    ),
+    Source(table="nfl_players", release_tag="players", file_pattern=_single("players")),
+    Source(table="nfl_teams", release_tag="teams", file_pattern=_single("teams_colors_logos")),
+    Source(table="nfl_rosters", release_tag="rosters", file_pattern=_seasonal("roster")),
+    Source(
+        table="nfl_weekly_rosters",
+        release_tag="weekly_rosters",
+        file_pattern=_seasonal("roster_weekly"),
+    ),
+    Source(
+        table="nfl_depth_charts",
+        release_tag="depth_charts",
+        file_pattern=_seasonal("depth_charts"),
+        season_from_file=True,
+    ),
+    Source(table="nfl_injuries", release_tag="injuries", file_pattern=_seasonal("injuries")),
+    Source(
+        table="nfl_snap_counts",
+        release_tag="snap_counts",
+        file_pattern=_seasonal("snap_counts"),
+        key=("game_id", "pfr_player_id"),
+    ),
+    Source(
+        table="nfl_participation",
+        release_tag="pbp_participation",
+        file_pattern=_seasonal("pbp_participation"),
+        key=("nflverse_game_id", "play_id"),
+    ),
+    Source(
+        table="nfl_ngs_passing", release_tag="nextgen_stats", file_pattern=_single("ngs_passing")
+    ),
+    Source(
+        table="nfl_ngs_receiving",
+        release_tag="nextgen_stats",
+        file_pattern=_single("ngs_receiving"),
+    ),
+    Source(
+        table="nfl_ngs_rushing", release_tag="nextgen_stats", file_pattern=_single("ngs_rushing")
+    ),
+    Source(
+        table="nfl_pfr_week_pass",
+        release_tag="pfr_advstats",
+        file_pattern=_seasonal("advstats_week_pass"),
+    ),
+    Source(
+        table="nfl_pfr_week_rush",
+        release_tag="pfr_advstats",
+        file_pattern=_seasonal("advstats_week_rush"),
+    ),
+    Source(
+        table="nfl_pfr_week_rec",
+        release_tag="pfr_advstats",
+        file_pattern=_seasonal("advstats_week_rec"),
+    ),
+    Source(
+        table="nfl_pfr_week_def",
+        release_tag="pfr_advstats",
+        file_pattern=_seasonal("advstats_week_def"),
+    ),
+    Source(
+        table="nfl_ftn_charting",
+        release_tag="ftn_charting",
+        file_pattern=_seasonal("ftn_charting"),
+    ),
+    Source(table="nfl_draft_picks", release_tag="draft_picks", file_pattern=_single("draft_picks")),
+    Source(table="nfl_combine", release_tag="combine", file_pattern=_single("combine")),
+)
