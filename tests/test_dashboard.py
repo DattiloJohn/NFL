@@ -549,6 +549,26 @@ console.log(JSON.stringify([missingColumns(spec("table")), missingColumns(spec("
     assert run_script(script, tmp_path) == [[], ["gone"]]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_open_tab_is_told_once_that_the_data_was_rebuilt(tmp_path: Path) -> None:
+    script = (
+        "const DATA = { built: 'monday' }, added = [], seen = []; let served;\n"
+        "const fetch = async () => { if (!served) throw new Error('offline');\n"
+        "  return { ok: true, json: async () => served }; };\n"
+        "const $ = () => added[0];\n"
+        "const document = { body: { insertAdjacentHTML: (where, html) => added.push(html) } };\n"
+        "async "
+        + template_functions("noticeRebuild")
+        + """
+for (served of [null, { built: "monday" }, { built: "tuesday" }, { built: "tuesday" }]) {
+  await noticeRebuild(); seen.push(added.length);
+}
+console.log(JSON.stringify(seen));
+"""
+    )
+    assert run_script(script, tmp_path) == [0, 0, 1, 1]
+
+
 def test_saved_lists_are_only_written_through_the_queue() -> None:
     template = TEMPLATE.read_text(encoding="utf-8")
     # a write anywhere else would reach this browser and never the shared store

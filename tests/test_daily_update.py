@@ -1,0 +1,74 @@
+"""The daily update's order and failure handling, and the freshness check it runs."""
+
+from __future__ import annotations
+
+import duckdb
+import pytest
+
+from src.warehouse import daily_update
+from src.warehouse.warehouse_meta import ensure_meta_tables, freshness_report
+
+
+def test_steps_run_in_the_readme_order() -> None:
+    assert [step.name for step in daily_update.STEPS] == [
+        "download",
+        "bronze",
+        "silver and gold",
+        "check",
+        "validate",
+        "dashboard",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_exit", "expected_calls"),
+    [(0, 0, ["a", "b", "c"]), (1, 1, ["a", "b"]), (ValueError("gate"), 1, ["a", "b"])],
+)
+def test_the_first_failure_stops_the_update_and_notifies(
+    outcome: int | Exception,
+    expected_exit: int,
+    expected_calls: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    notes: list[str] = []
+    monkeypatch.setattr(daily_update, "notify", notes.append)
+
+    def step(name: str, result: int | Exception) -> daily_update.Step:
+        def main(arguments: list[str] | None) -> int:
+            calls.append(name)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        return daily_update.Step(name=name, main=main)
+
+    steps = [step("a", 0), step("b", outcome), step("c", 0)]
+    assert daily_update.main(steps) == expected_exit
+    assert calls == expected_calls
+    assert len(notes) == expected_exit
+    assert all("b step" in note for note in notes)
+
+
+def test_freshness_reads_build_times_and_finds_a_rebuilt_upstream() -> None:
+    connection = duckdb.connect()
+    ensure_meta_tables(connection)
+    for table, hours_ago, depends_on in (
+        ("bronze.games", 1, []),
+        ("bronze.teams", 3, []),
+        ("bronze.old", 2, ["bronze.games"]),
+        ("bronze.new", 2, ["bronze.teams"]),
+    ):
+        connection.execute(
+            "INSERT INTO meta.build_state (table_name, layer, code_fingerprint, built_at, "
+            "code_sources, depends_on, builder) VALUES "
+            "(?, 'bronze', '', now() - to_hours(?), [], ?::VARCHAR[], '')",
+            [table, hours_ago, depends_on],
+        )
+    status = {verdict.table: verdict.status for verdict in freshness_report(connection)}
+    assert status == {
+        "bronze.games": "ok",
+        "bronze.teams": "ok",
+        "bronze.old": "stale",
+        "bronze.new": "ok",
+    }

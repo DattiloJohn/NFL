@@ -196,8 +196,9 @@ def read_build_state(
     if not table_exists(connection, "meta", "build_state"):
         return {}
     rows = connection.execute(
-        "SELECT table_name, layer, code_fingerprint, built_at, code_sources, depends_on, builder "
-        "FROM meta.build_state"
+        # read as UTC without a zone: DuckDB needs pytz to hand a TIMESTAMPTZ to Python
+        "SELECT table_name, layer, code_fingerprint, timezone('UTC', built_at), code_sources, "
+        "depends_on, builder FROM meta.build_state"
     ).fetchall()
     return {
         table: BuildStateRow(

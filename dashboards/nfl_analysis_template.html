@@ -5868,6 +5868,14 @@ const noteIfNewer = (local, entry, note) => shared.queue.then(() => { if (local(
 const refreshShared = () => { if (!shared.none || pendingChanges().length) sync(); };
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshShared(); });
 window.addEventListener("focus", refreshShared);
+/** The daily update rebuilds the data under an open tab, whose row counts and cached columns are then the old ones. */
+async function noticeRebuild() {
+  const served = await fetch("nfl_analysis_data.json", { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  if (!served?.built || served.built === DATA.built || $("rebuilt")) return;
+  document.body.insertAdjacentHTML("beforeend", `<p id="rebuilt" role="alert" style="position:fixed;right:16px;bottom:16px;z-index:100;padding:10px 14px;border-radius:8px;background:var(--accent);color:var(--on-accent)">The data was rebuilt. <button type="button" onclick="location.reload()">Reload</button></p>`);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") noticeRebuild(); });
+window.addEventListener("focus", noticeRebuild);
 await sync(false);   // the store's lists, before the page draws them
 
 function readStored(key) {

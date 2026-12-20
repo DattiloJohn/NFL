@@ -1,0 +1,84 @@
+"""The README §1 update as one call: download changed files, rebuild the warehouse and dashboard.
+
+Each step is an existing module's ``main(argv)``. The first failure stops the run, so the tables
+and the dashboard after it stay as they were, and raises a macOS notification. PFF files are
+added by hand and are not part of it. Scheduled by ``config/com.nfl.daily-update.plist``.
+
+    python -m src.warehouse.daily_update
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict
+
+from dashboards import build_nfl_analysis_dashboard
+from src.core.config import get_logger
+from src.nflverse import fetch, load_bronze
+from src.warehouse import warehouse
+
+logger = get_logger(__name__, timestamped=True)
+
+
+class Step(BaseModel):
+    """One command of the update."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    name: str
+    main: Callable[[list[str] | None], int]
+    arguments: tuple[str, ...] = ()
+
+
+STEPS: Final[tuple[Step, ...]] = (
+    Step(name="download", main=fetch.main),
+    Step(name="bronze", main=load_bronze.main),
+    Step(name="silver and gold", main=warehouse.main, arguments=("--layers", "silver", "gold")),
+    Step(name="check", main=warehouse.main, arguments=("--check",)),
+    Step(name="validate", main=warehouse.main, arguments=("--validate",)),
+    Step(name="dashboard", main=build_nfl_analysis_dashboard.main),
+)
+
+
+def run(steps: Sequence[Step]) -> str | None:
+    """Run the steps in order; return the name of the one that failed, or None."""
+    for step in steps:
+        logger.info("%s: started", step.name)
+        started = time.perf_counter()
+        try:
+            code = step.main(list(step.arguments))
+        except Exception:  # a failed gate, a locked warehouse, no network: stop here
+            logger.exception("%s raised", step.name)
+            code = 1
+        logger.info("%s: exit %s after %.0f s", step.name, code, time.perf_counter() - started)
+        if code:
+            return step.name
+    return None
+
+
+def notify(message: str) -> None:
+    """Show a macOS notification (best effort)."""
+    script = 'display notification (item 1 of argv) with title "NFL daily update"'
+    subprocess.run(
+        ["osascript", "-e", "on run argv", "-e", script, "-e", "end run", message], check=False
+    )
+
+
+def main(steps: Sequence[Step] = STEPS) -> int:
+    """Command-line entry point: 0 when every step succeeded."""
+    failed = run(steps)
+    if failed is None:
+        logger.info("daily update finished")
+        return 0
+    logger.error("daily update failed at: %s", failed)
+    notify(f"Failed at the {failed} step. See data/logs/daily_update.log.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,8 +18,26 @@ python3 -m dashboards.build_nfl_analysis_dashboard         # export the snapshot
 python3 -m dashboards.serve                                # http://localhost:8765/nfl_analysis_dashboard.html
 ```
 
-The same commands, without the PFF one, update the warehouse during a season. The MLB dashboard
-also uses port 8765; pass `--port` if it is running.
+`python3 -m src.warehouse.daily_update` runs the commands above except PFF and `serve`, with `--check`
+and `--validate` before the dashboard export.
+
+### Daily update
+
+A macOS LaunchAgent (`config/com.nfl.daily-update.plist`) runs it at 7:00 local time (Eastern). If
+the Mac is asleep then, it runs on wake; if it is off, that day is skipped. The log is
+`data/logs/daily_update.log`. A failed step stops the run, leaves everything after it as it was and
+raises a macOS notification. A dashboard tab left open across a rebuild shows a Reload notice. A
+quality gate can fail on new data (for example play-by-play that
+trails a final score); the next run retries.
+
+```bash
+cp config/com.nfl.daily-update.plist ~/Library/LaunchAgents/       # install, or after an edit
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nfl.daily-update.plist
+launchctl kickstart gui/$(id -u)/com.nfl.daily-update              # run now
+launchctl bootout gui/$(id -u)/com.nfl.daily-update                # stop scheduling
+```
+
+The MLB dashboard also uses port 8765; pass `--port` if it is running.
 
 | Variable | Effect |
 |---|---|
@@ -38,6 +56,7 @@ also uses port 8765; pass `--port` if it is running.
 | `src/players/` | PPR scoring, gold season cards |
 | `src/features/`, `src/modeling/`, `src/analysis/`, `src/notebooks/` | Empty: analytics and ML are not built |
 | `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
+| `config/` | The daily update's LaunchAgent |
 | `tests/` | Synthetic fixtures, no network |
 | `data/` | `warehouse.duckdb` and `raw/` (not in git) |
 
@@ -193,7 +212,7 @@ own “(2)”, unless its queued change was made on the store's own version. Two
 `localhost` as against `127.0.0.1`, another browser) writing within the same fraction of a second can
 still drop one of the two changes; tabs of one address cannot.
 
-The snapshot and page are local. Nothing is hosted and nothing runs on a schedule.
+The snapshot and page are local; nothing is hosted. The daily update (§1) refreshes them.
 
 ## 9. Checks
 
