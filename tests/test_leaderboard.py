@@ -154,3 +154,27 @@ def test_no_limit_lists_every_row(cards: duckdb.DuckDBPyConnection, tmp_path: Pa
 def test_all_seasons_and_teams(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
     assert len(leader_rows(cards, tmp_path, season=0, stat="yards")) == 3
     assert [row[1] for row in leader_rows(cards, tmp_path, role="TEAM")] == ["BUF", "KC"]
+
+
+def test_side_by_side_teams_list_the_same_statistics_in_card_order(tmp_path: Path) -> None:
+    source = CARD_SCRIPT.read_text(encoding="utf-8")
+    start = source.index("function alignedRows(")
+    body = source[start : source.index("\n}", start) + 2]
+    mine = [{"stat": "yards", "sort_order": 1, "value": 10.0, "percentile": 40}]
+    theirs = [
+        {"stat": "yards", "sort_order": 1, "value": 30.0, "percentile": 90},
+        {"stat": "punts", "sort_order": 0, "value": 5.0, "percentile": 20},
+    ]
+    script = tmp_path / "align.mjs"
+    script.write_text(
+        f"{body}\nprocess.stdout.write(JSON.stringify(alignedRows({json.dumps(mine)}, {json.dumps(theirs)})));",
+        encoding="utf-8",
+    )
+    printed = subprocess.run(
+        ["node", str(script)], capture_output=True, text=True, check=True
+    ).stdout
+    ours, others = json.loads(printed)
+
+    assert [row["stat"] for row in ours] == [row["stat"] for row in others] == ["punts", "yards"]
+    assert [(row["value"], row["percentile"]) for row in ours] == [(None, None), (10.0, 40)]
+    assert [row["value"] for row in others] == [5.0, 30.0]

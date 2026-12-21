@@ -317,6 +317,11 @@ day covered and when the snapshot was exported (Eastern time). Public data gives
 three directions for a pass, so the maps are grids, not field charts. Offensive linemen have no
 cards, and defenders, kickers and punters no player page.
 
+A team card can be read **side by side with** another team of the same season (`&vs=<team>` in the
+address): one column per team, rows lined up statistic by statistic, both ranked against the season's
+teams. A statistic only one team has shows as not held for the other; **Choose statistics** hides it
+from both.
+
 The Explorer holds at most 40 million values at once, so **Rows** on a long table shows the columns
 that fit (27 of `nfl_plays`' 372, leaving room for filters); choose others under “Columns” or query the
 table on the Data tab.

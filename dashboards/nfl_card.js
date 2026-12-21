@@ -10,7 +10,8 @@ const MORE_ROLES = { DL: "Defensive lineman", LB: "Linebacker", DB: "Defensive b
 const CARD_KINDS = { ...CARD_ROLES, ...MORE_ROLES, TEAM: "Team" };       // the card also ranks teams; TEAM has no player page
 const kindName = role => CARD_KINDS[role].toLowerCase();
 const ID_SHAPE = /^[A-Za-z0-9-]+$/;           // player, game and team ids go into SQL, so only these characters
-const view = { role: "QB", group: null, season: null, player: null, panel: "grid", stat: "ppr_points", token: 0, players: [] };
+const view = { role: "QB", group: null, season: null, player: null, panel: "grid", stat: "ppr_points", token: 0, players: [],
+  other: null };   // the team shown side by side with the chosen one
 
 // ---- statistic sets: the main card (gold.*_season_card), and every other statistic in the long tables (gold.*_stat_card)
 const STAT_TABLES = ["gold.player_stat_card", "gold.team_stat_card", "gold.stat_catalogue"];
@@ -52,6 +53,7 @@ const percentileColor = (pct, neutral) => neutral ? "var(--pc-neutral)"
 function cardAddress() {
   const params = new URLSearchParams({ player: view.player ?? "", role: view.role, season: view.season ?? "", panel: view.panel });
   if (view.group && view.group !== defaultGroup(view.role)) params.set("group", view.group);
+  if (view.other && view.role === "TEAM") params.set("vs", view.other);
   return `#${params}`;
 }
 
@@ -59,7 +61,8 @@ function readAddress() {
   const params = new URLSearchParams(location.hash.slice(1)), player = params.get("player");
   if (!player || !ID_SHAPE.test(player)) return null;
   const group = /^[a-z_]+$/.test(params.get("group") ?? "") ? params.get("group") : null;
-  return { player, group, role: Object.hasOwn(CARD_KINDS, params.get("role")) ? params.get("role") : null,
+  const other = ID_SHAPE.test(params.get("vs") ?? "") ? params.get("vs") : null;
+  return { player, group, other, role: Object.hasOwn(CARD_KINDS, params.get("role")) ? params.get("role") : null,
     season: Number(params.get("season")) || null, panel: params.get("panel") };
 }
 
@@ -81,7 +84,7 @@ const HEADLINE = { DL: "def_sacks", LB: "def_sacks", DB: "def_pass_defended", K:
 
 /** The names the picker offers: players of a position, or the season's teams (their team code stands in for the id). */
 const seasonPlayers = (role, season) => cached(`players|${role}|${season}`, () => snapshotRows(role === "TEAM"
-  ? `SELECT team AS player_id, team_name AS player_name, team, games FROM gold.team_season WHERE season = ${season}
+  ? `SELECT team AS player_id, team_name AS player_name, team, games, wins, losses, ties FROM gold.team_season WHERE season = ${season}
      ORDER BY win_pct DESC, team_name`
   : Object.hasOwn(MORE_ROLES, role)
   ? `SELECT player_id, any_value(player_name) AS player_name, any_value(team) AS team, max(games) AS games FROM gold.player_stat_card
@@ -99,7 +102,8 @@ function playerLabels(players) {
 
 function startCard() {
   $("pc-role").innerHTML = cardKinds();
-  $("pc-role").addEventListener("change", e => { Object.assign(view, { role: e.target.value, group: null, player: null }); showCard(); });
+  $("pc-role").addEventListener("change", e => { Object.assign(view, { role: e.target.value, group: null, player: null, other: null }); showCard(); });
+  $("pc-other").addEventListener("change", e => { view.other = e.target.value || null; showCard(); });
   $("pc-group").addEventListener("change", e => { view.group = e.target.value; showCard(); });
   $("pc-season").addEventListener("change", e => { view.season = Number(e.target.value); showCard(); });
   $("pc-player").addEventListener("change", e => {
@@ -133,6 +137,7 @@ function followAddress(first = false) {
     view.player = linked.player;
     view.role = linked.role ?? view.role;
     view.group = linked.group;
+    view.other = linked.other;
     view.season = linked.season ?? view.season;
     view.panel = linked.panel ?? view.panel;
     if (!tabs.isCard()) tabs.open("card");
@@ -165,25 +170,47 @@ async function showCard() {
     if (!view.player) view.player = players[0]?.player_id ?? null;
     const chosen = players.find(p => p.player_id === view.player);
     $("pc-player").value = chosen?.label ?? "";
+    offerComparison(players);
     await showCardRows(chosen, stale);
   } catch (error) {
     if (!stale()) $("pc-status").textContent = `The card could not be read: ${error.message}`;
   }
 }
 
+/** The "Side by side with" list of a team card: the season's other teams, by name. */
+function offerComparison(teams) {
+  const isTeam = view.role === "TEAM";
+  if (!isTeam || view.other === view.player) view.other = null;
+  $("pc-other-field").hidden = !isTeam;
+  if (!isTeam) return;
+  const others = teams.filter(t => t.player_id !== view.player).sort((a, b) => a.player_name.localeCompare(b.player_name));
+  $("pc-other").innerHTML = `<option value="">No comparison</option>` +
+    others.map(t => `<option value="${esc(t.player_id)}">${esc(t.player_name)}</option>`).join("");
+  $("pc-other").value = others.some(t => t.player_id === view.other) ? view.other : "";   // a team may not exist in this season
+}
+
+/** Two teams' rows, one per statistic in card order, so their columns line up: a statistic only one of
+ *  them has shows as not held for the other. */
+function alignedRows(mine, theirs) {
+  const every = [...new Map([...mine, ...theirs].map(r => [r.stat, r])).values()].sort((a, b) => a.sort_order - b.sort_order);
+  return [mine, theirs].map(rows => {
+    const held = new Map(rows.map(r => [r.stat, r]));
+    return every.map(r => held.get(r.stat) ?? { ...r, value: null, percentile: null });
+  });
+}
+
 /** A card's statistics, one row each, with the chosen player's or team's value and percentile. */
 function cardSql({ role, group, season, player }) {
   const team = role === "TEAM";
   if (group !== "main") return `
-    SELECT s.stat, s.label, s.direction, s.number_format, s.section, s.sort_order, s.source, c.value, c.percentile, c.qualified${team ? ", c.wins, c.losses, c.ties" : ""}
+    SELECT s.stat, s.label, s.direction, s.number_format, s.section, s.sort_order, s.source, c.value, c.percentile, c.qualified
     FROM gold.${team ? "team" : "player"}_stat_card c
     JOIN gold.stat_catalogue s ON s.role = '${role}' AND s.stat_group = c.stat_group AND s.stat = c.stat
     WHERE c.season = ${season} AND c.stat_group = '${group}' AND ${team ? `c.team = '${player}'` : `c.role = '${role}' AND c.player_id = '${player}'`}
     ORDER BY s.sort_order`;
   return team ? `
     WITH mine AS (SELECT * FROM gold.team_season_card WHERE season = ${season} AND team = '${player}')
-    SELECT s.stat, s.label, s.direction, s.number_format, s.section, s.sort_order, s.source, m.value, m.percentile, true AS qualified, m.pool_size,
-           m.wins, m.losses, m.ties
+    SELECT s.stat, s.label, s.direction, s.number_format, s.section, s.sort_order, s.source, m.value, m.percentile, true AS qualified, m.pool_size
     FROM gold.card_statistics s LEFT JOIN mine m ON m.stat = s.stat WHERE s.role = 'TEAM' ORDER BY s.sort_order` : `
     WITH mine AS (SELECT * FROM gold.player_season_card WHERE season = ${season} AND role = '${role}' AND player_id = '${player}')
     SELECT s.stat, s.label, s.direction, s.number_format, s.section, s.sort_order, s.source, m.value, m.percentile, m.qualified, m.pool_size, m.games, m.team
@@ -201,7 +228,10 @@ async function showCardRows(chosen, stale) {
   };
   if (!chosen) return clear(`No ${season} ${kindName(role)} card for this ${role === "TEAM" ? "team" : "player"}: pick one or another season.`);
   const isTeam = role === "TEAM", main = group === "main", hasPage = Object.hasOwn(CARD_ROLES, role);
-  const rows = await snapshotRows(cardSql(view));
+  const rival = isTeam && view.other ? view.players.find(p => p.player_id === view.other) : undefined;
+  const [mine, theirs] = await Promise.all([cardSql(view), rival && cardSql({ ...view, player: view.other })]
+    .map(sql => sql ? snapshotRows(sql) : []));
+  const [rows, rivalRows] = rival ? alignedRows(mine, theirs) : [mine, null];
   const bio = !isTeam && TABLES.has("silver.players")
     ? (await snapshotRows(`SELECT position, date_sub('year', birth_date, make_date(${season}, 9, 1)) AS age,
           date_diff('day', birth_date + to_years(date_sub('year', birth_date, make_date(${season}, 9, 1))), make_date(${season}, 9, 1)) AS age_days,
@@ -209,18 +239,18 @@ async function showCardRows(chosen, stale) {
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
   if (stale()) return;
   const held = rows.find(r => r.value !== null) ?? {};
-  const record = rows.find(r => r.wins !== null && r.wins !== undefined);
-  const facts = isTeam ? [
-    `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`,
-    record ? `${record.wins}-${record.losses}${record.ties ? `-${record.ties}` : ""}` : null, `${chosen.games} games`,
-  ].filter(Boolean) : [
+  const facts = rival ? [`${season} regular season`] : isTeam ? [
+    `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`, record(chosen), `${chosen.games} games`,
+  ] : [
     `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, bio?.position ? esc(bio.position) : null,
     isNum(bio?.age) ? `${bio.age} years ${bio.age_days} days on 1 September ${season} (born ${bio.born})` : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
     bio?.draft_pick ? `drafted ${bio.draft_year}, round ${bio.draft_round}, pick ${bio.draft_pick}` : (bio?.college ? esc(bio.college) : null),
   ].filter(Boolean);
   $("pp-head").innerHTML = facts.map(f => `<span>${f}</span>`).join("");
   // each group keeps its own hidden statistics; the main card's key stays the card kind, so earlier choices survive
-  cardShown = { rows, pool: main ? held.pool_size : null, isTeam, role, season, key: main ? role : `${role}|${group}` };
+  const versus = rival && [[chosen, rows], [rival, rivalRows]].map(([team, part]) =>
+    ({ code: team.team, title: `${team.player_name} · ${record(team)}`, rows: part }));
+  cardShown = { rows, versus, pool: main ? held.pool_size : null, isTeam, role, season, key: main ? role : `${role}|${group}` };
   if (rows.length) {
     drawPicker();
     drawCardBody();
@@ -228,7 +258,9 @@ async function showCardRows(chosen, stale) {
     $("pc-picker").hidden = true;
     $("pc-body").innerHTML = `<p class="status">No figures of this kind for ${esc(chosen.player_name)} in ${season}.</p>`;
   }
-  $("pc-status").textContent = "";
+  const missing = isTeam && view.other && !rival;   // say so once, then drop it from the view and the address
+  $("pc-status").textContent = missing ? `No ${season} card for ${view.other}: nothing to compare with.` : "";
+  if (missing) view.other = null;
   $("pp").hidden = !hasPage;
   if (!hasPage) dropCharts("pp-");
   writeAddressIfCard();
@@ -275,8 +307,9 @@ const QUALIFIES = { DL: "half of the team’s games", LB: "half of the team’s 
 
 /** The card itself, without the statistics the user hid (percentiles still rank against the whole pool). */
 function drawCardBody() {
-  const { rows: allRows, pool, isTeam, role, season, key } = cardShown, hidden = hiddenStats(key);
-  const rows = allRows.filter(r => !hidden.has(r.stat));
+  const { rows: allRows, versus, pool, isTeam, role, season, key } = cardShown, hidden = hiddenStats(key);
+  const shown = part => part.filter(r => !hidden.has(r.stat));
+  const rows = shown(allRows);
   $("pc-picker-summary").textContent = `Choose statistics · ${rows.length} of ${allRows.length} shown`;
   const held = { pool_size: pool };
   tip.hidden = true;
@@ -285,17 +318,25 @@ function drawCardBody() {
     keyWatch.disconnect();
     return;
   }
-  // sections come from the data (in card order); the two columns split where about half the rows are placed
-  const sections = [...Map.groupBy(rows, r => r.section)].map(([title, part]) =>
-    ({ size: part.length + 1, html: `<div class="pc-section">${esc(title)}</div>${part.map(cardRow).join("")}` }));
-  const half = (rows.length + sections.length) / 2;
-  let placed = 0;
-  const column = sections.map(({ size, html }) => { const side = placed + size / 2 <= half ? 0 : 1; placed += size; return [side, html]; });
-  const side = n => column.filter(([s]) => s === n).map(([, html]) => html).join("");
+  // sections come from the data, in card order
+  const sections = (part, team) => [...Map.groupBy(part, r => r.section)].map(([title, group]) =>
+    ({ size: group.length + 1, html: `<div class="pc-section">${esc(title)}</div>${group.map(r => cardRow(r, team)).join("")}` }));
   const scale = `<div class="pc-scale" aria-hidden="true"><span></span><span class="marks">` +
     `<span><i style="background:var(--pc-low)"></i>POOR</span><span><i style="background:var(--pc-mid)"></i>AVERAGE</span>` +
     `<span>GREAT<i style="background:var(--pc-high)"></i></span></span><span></span></div>`;
-  $("pc-body").innerHTML = `<div class="pc-columns"><div>${scale}${side(0)}</div><div>${side(1) && scale + side(1)}</div></div>` +
+  // one column per team when comparing; otherwise one card split where about half the rows are placed
+  let columns;
+  if (versus) {
+    columns = versus.map(team => `<div class="pc-title">${esc(team.title)}</div>${scale}` +
+      sections(shown(team.rows), team.code).map(s => s.html).join(""));
+  } else {
+    const parts = sections(rows), half = (rows.length + parts.length) / 2;
+    let placed = 0;
+    const sides = parts.map(({ size, html }) => { const side = placed + size / 2 <= half ? 0 : 1; placed += size; return [side, html]; });
+    columns = [0, 1].map(n => sides.filter(([s]) => s === n).map(([, html]) => html).join("")).map(html => html && scale + html);
+  }
+  $("pc-body").classList.toggle("versus", Boolean(versus));   // not "compare": the Data tab owns that class
+  $("pc-body").innerHTML = `<div class="pc-columns">${columns.map(html => `<div>${html}</div>`).join("")}</div>` +
     `<div class="pc-key">${isTeam ? "" : `<span><i class="stripes"></i>Not qualified: faded, no number in the dot</span>`}` +
     `<span><i class="dot" style="background:var(--pc-neutral)"></i>Neither good nor bad: longer = higher value</span>` +
     `<span>Percentiles rank against ${isTeam ? "the" : "qualified"} ${plural(kindName(role))} of ${season}${isNum(held.pool_size) ? ` (${held.pool_size})` : ""}` +
@@ -318,12 +359,12 @@ function percentileTrack(percentile, neutral, qualified) {
   return qualified ? `${bar}<span class="pc-dot${percentile >= 100 ? " wide" : ""}" style="left:clamp(calc(12px * var(--text-scale)), ${percentile}%, calc(100% - 12px * var(--text-scale)));border-color:${color}">${percentile}</span>` : bar;
 }
 
-function cardRow(row) {
+function cardRow(row, team) {
   const value = row.value === null ? "—" : formatted(row), neutral = row.direction === "neutral";
   let track, detail;
   if (row.value === null) {
     track = `<span class="pc-none">not held</span>`;
-    detail = "The source holds no value for this player and season.";
+    detail = "The source holds no value for this season.";
   } else {
     track = percentileTrack(row.percentile, neutral, row.qualified);
     detail = row.percentile === null ? "Not ranked."
@@ -331,7 +372,8 @@ function cardRow(row) {
   }
   const summary = `${row.value === null ? "" : `${value} · `}${detail}`;
   const source = `Source: ${row.source}`;
-  return `<div class="pc-row" tabindex="0" data-tip-title="${esc(row.label)}" data-tip="${esc(summary)}" data-tip-source="${esc(source)}" aria-label="${esc(`${row.label}: ${summary} · ${source}`)}">` +
+  const name = team ? `${row.label} · ${team}` : row.label;   // side by side, a row says whose it is
+  return `<div class="pc-row" tabindex="0" data-tip-title="${esc(name)}" data-tip="${esc(summary)}" data-tip-source="${esc(source)}" aria-label="${esc(`${name}: ${summary} · ${source}`)}">` +
     `<span class="pc-label">${esc(row.label)}</span><span class="pc-track">${track}</span><span class="pc-value">${esc(value)}</span></div>`;
 }
 

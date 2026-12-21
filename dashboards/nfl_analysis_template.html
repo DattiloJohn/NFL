@@ -476,10 +476,10 @@ details.card > summary h2 { display: inline; font-size: calc(18px * var(--text-s
 .pc-controls .field.split { flex: 0 0 calc(190px * var(--text-scale)); }
 .pc-controls .field.pool { flex: 0 0 calc(170px * var(--text-scale)); }
 .pc.both .pc-row, .pc.both .pc-scale { grid-template-columns: min(calc(118px * var(--text-scale)), 48%) minmax(0, 1fr) calc(46px * var(--text-scale)); gap: 8px; }
-.pc.three .pc-row, .pc.three .pc-scale, .pc.compare .pc-row, .pc.compare .pc-scale { grid-template-columns: min(calc(128px * var(--text-scale)), 48%) minmax(0, 1fr) calc(40px * var(--text-scale)); gap: 6px; }
-.pc.three .pc-label, .pc.compare .pc-label { font-size: calc(12px * var(--text-scale)); }
-.pc.three .pc-scale, .pc.compare .pc-scale { font-size: calc(9px * min(var(--text-scale), 1.1)); letter-spacing: 0; }
-.pc.three .pc-scale .marks span, .pc.compare .pc-scale .marks span { gap: 2px; }
+.pc.three .pc-row, .pc.three .pc-scale, .pc.versus .pc-row, .pc.versus .pc-scale { grid-template-columns: min(calc(128px * var(--text-scale)), 48%) minmax(0, 1fr) calc(40px * var(--text-scale)); gap: 6px; }
+.pc.three .pc-label, .pc.versus .pc-label { font-size: calc(12px * var(--text-scale)); }
+.pc.three .pc-scale, .pc.versus .pc-scale { font-size: calc(9px * min(var(--text-scale), 1.1)); letter-spacing: 0; }
+.pc.three .pc-scale .marks span, .pc.versus .pc-scale .marks span { gap: 2px; }
 /* Seasons to compare: the chosen season stays on; the others toggle. */
 .cv-host { margin: 6px 0; }
 .cv-host canvas { display: block; }
@@ -518,6 +518,9 @@ details.card > summary h2 { display: inline; font-size: calc(18px * var(--text-s
 /* One-panel views: two columns where there is room, one where there is not. */
 .pc-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(calc(380px * var(--text-scale)), 100%), 1fr)); gap: 12px 32px; align-items: start; }
 .pc-columns > div { min-width: 0; }
+.pc-title { font: 600 calc(15px * var(--text-scale)) var(--display); overflow-wrap: anywhere; }
+/* Two teams stay side by side down to narrower widths than one card's two columns. */
+.pc.versus .pc-columns { grid-template-columns: repeat(auto-fit, minmax(min(calc(300px * var(--text-scale)), 100%), 1fr)); gap: 12px 24px; }
 .pc-columns.stacked > div:last-child > .pc-scale { display: none; }   /* one color key is enough in one column */
 @container (max-width: 849px) { .pc-below { grid-template-columns: minmax(0, 1fr); } .pc-below > .pc-usage { margin-top: 0; } }
 /* Under two panels side by side, usage is one panel wide and centred: each hand's bars sit under its panel. */
@@ -528,7 +531,7 @@ details.card > summary h2 { display: inline; font-size: calc(18px * var(--text-s
 @container (max-width: 1099px) {
 }
 /* Where a three-column track is shorter than the words above it (about 130px), they reach past both ends equally. */
-.pc.three .pc-scale .marks, .pc.compare .pc-scale .marks { margin-inline: min(0px, calc((100% - 130px) / 2)); }
+.pc.three .pc-scale .marks, .pc.versus .pc-scale .marks { margin-inline: min(0px, calc((100% - 130px) / 2)); }
 /* On a narrow screen with enlarged text only the ends of the scale keep their words. */
 @media (max-width: 520px) { :root[data-text] .pc-scale .marks span:nth-child(2) { font-size: 0; } }
 @media (max-width: 520px) { .pc-scale { font-size: calc(9.5px * min(var(--text-scale), 1.1)); letter-spacing: 0; } .pc-scale .marks span { gap: 2px; } }
@@ -989,6 +992,7 @@ window.pageSettings = (() => {
         <label class="field role" id="pc-group-field">Statistics<select id="pc-group"></select></label>
         <label class="field grow">Player or team<input type="search" id="pc-player" list="pc-players" placeholder="Type a name" autocomplete="off"></label>
         <label class="field season">Season<select id="pc-season"></select></label>
+        <label class="field grow" id="pc-other-field" hidden>Side by side with<select id="pc-other"></select></label>
       </div>
       <datalist id="pc-players"></datalist>
       <details class="pc-picker" id="pc-picker" hidden>
