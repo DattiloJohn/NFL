@@ -9,5 +9,6 @@ Update it when a source, table, definition or command changes.
 - A statistic a season cannot supply is NULL, never 0.
 - Gold is whole-season: never a feature for a game of that season. Closing lines are benchmarks only.
 - Every warehouse column needs a definition (`dashboards/nfl_definitions.py`) or the build fails.
-- PFF data is a paid subscription: keep it out of git, the snapshot and anything hosted.
+- PFF data is a paid subscription. It is in the local warehouse, snapshot and dashboard, so those
+  files are not to be shared; keep it out of git and anything hosted (`bronze.pff_` marks it, and in gold the `pff_*` columns of `player_season` and `team_season` and the card rows whose `stat` starts with `pff_`).
 - Do not push, host or schedule anything without asking.

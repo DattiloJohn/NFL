@@ -1,7 +1,7 @@
 # NFL analysis
 
 A layered DuckDB warehouse of NFL data since 2000 (1999 loaded as burn-in) and a local analysis
-dashboard: table explorer, SQL editor, player percentile cards, player pages, games and standings.
+dashboard: table explorer, SQL editor, player and team percentile cards, player pages, games and standings.
 It has the same structure as the MLB and NBA projects.
 
 ## 1. Quick start
@@ -12,14 +12,39 @@ Python 3.12 (`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`), 
 ```bash
 python3 -m src.nflverse.fetch                              # download changed release files
 python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_*
-python3 -m src.pff.load_bronze --source ~/FantasyFootball/PFF   # optional, subscription data
-python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold
+python3 -m src.pff.load_bronze --source ~/FantasyFootball/PFF   # optional, PFF's CSV exports
+python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
+python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)
+python3 -m dashboards.build_stat_stability_dashboard       # optional, the Stat stability tab (a few minutes)
 python3 -m dashboards.build_nfl_analysis_dashboard         # export the snapshot and the page
 python3 -m dashboards.serve                                # http://localhost:8765/nfl_analysis_dashboard.html
 ```
 
-`python3 -m src.warehouse.daily_update` runs the commands above except PFF and `serve`, with `--check`
-and `--validate` before the dashboard export.
+`python3 -m src.warehouse.daily_update` runs the download, bronze, silver, PFF, gold and dashboard
+commands above (not `serve`, the CSV load or the stability build), with `--check` and `--validate`
+before the dashboard export. The order is download, bronze, silver,
+PFF (`api_load --current`), gold, check, validate, dashboard: PFF needs today's games and gold
+reads today's PFF tables. The whole run takes about 10 minutes, nearly all of it the PFF step. If the PFF step fails you get a notification and the rest still runs
+(gold then keeps the PFF tables it has).
+
+### PFF API
+
+Needs a paid PFF Pro subscription. Create a key at `pff.com/account/api-keys` and store it in the
+macOS Keychain, which the scheduled job can read (the environment variable `PFF_API_KEY` overrides
+it). The key is never printed or logged.
+
+```bash
+security add-generic-password -U -a "$USER" -s pff-api-key -w   # prompts for the key
+python3 -m src.pff.api                    # check it: entitled, tier, credential
+python3 -m src.pff.api_load               # everything not yet downloaded (hours the first time)
+python3 -m src.pff.api_load --current     # newest season: totals, rosters and last two weeks again
+python3 -m src.pff.api_load --load-only   # rebuild the tables from the saved responses
+```
+
+The weeks to ask for come from `silver.games`. Responses are kept as received under
+`data/raw/pff/api`, so an interrupted run resumes. An account is allowed 100 requests a minute,
+shared with any other use of the key. A week PFF has not graded is asked again on the next run.
+Older weeks of the newest season are not re-downloaded: delete their files to pick up regrades.
 
 ### Daily update
 
@@ -51,12 +76,13 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 |---|---|
 | `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names |
 | `src/nflverse/` | Downloads and bronze load |
-| `src/pff/` | PFF CSV load |
+| `src/pff/` | PFF: API client, API download and load, CSV load |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
-| `src/players/` | PPR scoring, gold season cards |
-| `src/features/`, `src/modeling/`, `src/analysis/`, `src/notebooks/` | Empty: analytics and ML are not built |
+| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names) |
+| `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats |
+| `src/features/`, `src/modeling/`, `src/notebooks/` | Empty: analytics and ML are not built |
 | `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
-| `config/` | The daily update's LaunchAgent |
+| `config/` | LaunchAgents: the daily update and the weekly stability refresh |
 | `tests/` | Synthetic fixtures, no network |
 | `data/` | `warehouse.duckdb` and `raw/` (not in git) |
 
@@ -80,13 +106,33 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | Next Gen Stats | 2016 | |
 | PFR advanced (pressure) | 2018 | |
 | FTN charting | 2022 | |
-| PFF grades and pressure | 2010 | Local only; never exported to the snapshot |
+| PFF CSV exports (four reports) | 2010 | Season totals, regular season. Local only: never committed, shared or hosted |
+| PFF API, week by week and season totals | 2006 | Local only, as above. 1994–2004 (not every year) hold the Super Bowl alone. Preseason is not loaded |
+
+### PFF API tables
+
+| Tables | One row per | Contents |
+|---|---|---|
+| `bronze.pff_week_*` | season, week, player | PFF's league reports (grades, splits by depth, pressure, scheme), 9 of its team-page reports (`position_*`) and 7 team categories (`team_stats_*`) |
+| `bronze.pff_season_*` | season, `span`, player | Season totals: `span` is `REG`, or `REGPO` with the playoffs. All 19 `position_*` reports, which carry WAR and over-expected rates |
+| `bronze.pff_games`, `pff_teams`, `pff_rosters` | game; season and franchise; season, team, player, alignment | PFF's ids, teams and depth charts |
+
+A few tables are finer or coarser than a player: `rushing_direction_stats` (player, direction),
+`team_direction_stats` (franchise, direction), `receiving_coverage_stats_versus` (receiver,
+defender), `pbes` (offensive line) and `team_stats_*` (team). `Table.grain` in
+`src/pff/api_load.py` declares each one and `--validate` checks it. Week numbers are PFF's:
+playoffs are 28, 29, 30 and 32. WAR is filled in season totals only. Per-player endpoints are not
+used: they repeat the league reports one player at a time.
+
+Against the CSV exports for 2025 (`REG`), attempts, yards, touchdowns, targets and receptions match
+for every player. Some grades differ slightly (PFF regrades), and `positive_epa_percent` and `epa`
+differ for many passers because PFF's values have since changed.
 
 ## 4. Warehouse
 
 | Layer | Contents |
 |---|---|
-| bronze | One table per source, as received (`nfl_*`, `pff_*`) |
+| bronze | One table per source, as received (`nfl_*`, `pff_*`; PFF API column names are in snake case) |
 | silver | Cleaned and conformed; no feature logic |
 | gold | Season aggregates and percentile cards |
 | platinum | Model-ready features (empty) |
@@ -133,6 +179,20 @@ equals `pff_id` (99.6% of PFF rows find a player).
 
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
+`gold.team_season` holds one row per team and regular season; `gold.team_season_card` ranks its
+statistics (record, points, EPA and success rate, and PFF team stats) across the season's 32 teams
+with the same percentile rule and no qualification minimum. `gold.card_statistics` lists the rows of
+every card with the `section` the page groups them under.
+
+**PFF statistics on the cards** read `bronze.pff_season_*` with `span = 'REG'` and are NULL when the
+tables are missing, the season is before PFF's coverage (the loaded range is checked after each backfill) or the player
+has no row. Players match through `silver.players.pff_id`; a PFF id two players share is left
+unmatched. Team stats match on PFF's franchise id (it survives moves), named by the newest season's
+code. PFF's `*_rank` columns are not used; the cards rank the values. The loaded PFF team tables hold no team grade, so the card has none.
+In gold, the `pff_*` columns of `gold.player_season` and `gold.team_season` and the rows of
+`gold.player_season_card`, `gold.team_season_card`, `gold.player_stat_card` and `gold.team_stat_card`
+whose `stat` starts with `pff_` are PFF subscription data: not to be shared or hosted either.
+`gold.stat_catalogue` holds PFF labels but no values.
 
 **Qualification**, per game his team had played (the last team, if traded): QB 14 pass attempts,
 RB 6.25 carries, WR and TE 1.875 receptions.
@@ -149,8 +209,17 @@ and shown faded. A statistic the player has no value for has no row.
 | EPA per dropback, success rate, CPOE | Play-by-play, two-point tries left out |
 | Explosive run % | Carries of 10 yards or more |
 | Pressured % | PFR times pressured over play-by-play dropbacks in the same games (2018+); NULL if the sources disagree |
-| Snap share | Mean of his per-game share of offensive snaps (2013+) |
+| Snap share | Mean of his per-game share of offensive snaps (2013+); on the cards for QB, RB, WR and TE |
+| Totals and per game | Completions, attempts, sacks, first downs, air yards, receiving EPA; yards, receptions and targets per game played (targets empty 2003-2008) |
+| TD %, interception %, first-down %, fumbles per 100 touches | Over the matching attempts, carries, targets or touches |
+| Explosive pass % (QB), explosive catch % (WR, TE) | Pass attempts, or receptions, that gained 20 yards or more |
+| Situations | Third-down success %, red-zone EPA and success %, two-minute-drill EPA (last two minutes of a half): over a quarterback's dropbacks, a runner's carries or a receiver's targets, kneels and spikes left out, **empty below 10 such plays**. Deep pass % (QB, from 2006) and deep target % (WR, TE, from 2009) use 20+ air yards. **WR and TE situation stats are empty for 2003-2008**, when the source names the target on completions only (every rate would be inflated) |
+| PFF grades and rates | PFF season totals (regular season): offense grade (all roles); QB: passing grade, grades under pressure, against the blitz and on deep passes, big-time throw %, turnover-worthy play %, adjusted completion %, pressure-to-sack % (lower is better); RB: running grade, yards after contact, elusive rating, breakaway run yards %; WR, TE: route-running grade, contested catch %, slot snap %; RB, WR, TE: hands grade, drop % (lower is better), yards per route run |
 | Time to throw, separation, rush yards over expected | Next Gen Stats season rows (qualifiers only) |
+| More Next Gen Stats (2016+; rush % over expected 2018+) | QB: expected completion %, air yards differential, air yards to the sticks; RB: rush % over expected, rush efficiency (lower is better), time to the line, carries against 8+ in the box; WR, TE: cushion, expected YAC. Season rows, qualifiers only |
+| Pro Football Reference (2018+) | Weekly sums, then ratios (a weekly percentage cannot be averaged): hurried %, blitzed % and bad throw % over the dropbacks or attempts of the games PFR covers, with the same disagreement rule as pressured %; RB yards before and after contact per carry and broken tackles per 100 carries |
+| Play splits | Shotgun % (QB, RB), no-huddle % and QB hit % (QB, **from 2006**: the source's 1999-2005 flags are zero-filled or partial), play-action % (QB, **2022+**, FTN's flag joined on game and play), win probability added (sum over his plays), outside runs % (RB, end or tackle gap), targets over the middle % (WR, TE, from 2009). All empty below 10 plays |
+| PFF splits | QB passing grades by depth (short, medium, deep) and by time to throw (under or over 2.5 s); RB zone runs % (2006 and 2014+); WR, TE yards per route run against zone and man (2014+) |
 
 **Receiving yards.** Gold uses the weekly statistics, which credit every player who takes a lateral.
 The play-by-play names one lateral receiver per play, so yards summed by `receiver_player_id` differ
@@ -177,6 +246,47 @@ interception, 0.1 per rushing or receiving yard, 6 per rushing or receiving TD, 
 The card, Career grid and Similar players are regular season only. The other player-page panels
 include playoff games, and each panel says which it is.
 
+### Every other statistic (`src/players/stat_cards.py`)
+
+`gold.player_stat_card` and `gold.team_stat_card` hold one row per player (team), season, statistic
+group and statistic, with value and percentile; `gold.stat_catalogue` holds each card kind's labels,
+sections, directions and formats. Nothing is listed statistic by statistic: a numeric column of a
+source is a statistic. They are built only when the weekly player statistics are loaded, and they add
+about 14 s to the gold build.
+
+| Group | Contents |
+|---|---|
+| `box` (Box score) | nflverse weekly box score summed over the regular season (PACR, RACR, field goal and extra point % recomputed from the sums; longest kick and punt are maxima; kick distance lists left out), PFR advanced defense, passing, receiving and rushing counts (2018+; a defender's blank yards, touchdowns, yards after the catch and air yards allowed are 0, as PFR's own weekly rating reads blanks), more Next Gen Stats (2016+), defensive and special-teams snaps (2013+) |
+| `pff_summary` | PFF's season summaries by position, plus the measures only its per-position tables add (WAR, rates over expected, win rates) |
+| other `pff_*` | PFF's split tables: passing by depth, pressure, concept and time to throw; receiving by depth, concept, coverage and matchup; rushing by direction; blocking; coverage by scheme and in the slot; pass-rush productivity; team offense, defense and run direction. `passing_detail_stats` (repeats the others) and `coverage_stats_versus` (one row per receiver and defender) are not used, nor any `*_rank` column |
+
+* **Positions.** QB, RB, WR, TE and TEAM keep their main card; these rows add to it (box columns the
+  main card already shows are left out). DL, LB and DB (nflverse position groups, which often list
+  edge rushers as LB), K and P have cards only here, and no player page.
+* **Qualification.** QB, RB, WR, TE as on the main card; DL, LB, DB half the team's games; K one
+  field goal attempt and P 2.5 punts per team game (Pro Football Reference's minimums); teams all.
+  As on the main card, "team games" is what his last team has played, and for DL, LB, DB, K and P a
+  game is one with a statistic line or, from 2013, a snap. Before 2013 a defender who played without
+  recording anything is not counted for that game.
+* **NULL, never 0.** A statistic the source cannot supply has no row. A season in which at most 5%
+  as many players as usual have a non-zero value was not charted and has no rows (tackles for loss
+  2003-2011, QB hits 2003-2005); the build logs any it drops that had values. PFF zone and gap
+  attempts 2007-2013 are dropped by name. A statistic nobody recorded in a season also has no rows.
+* **Direction** (higher, lower, neither) is read from the statistic's name (`stat_direction`): for
+  example a sack is bad for a passer and good for a rusher, and every PFF grade is higher-is-better.
+  Counts of opportunity (snaps, attempts, routes) and styles (depth of target) are neutral. These
+  are rules over the column names, pinned by tests for the main cases, not checked one by one.
+* **Traded players.** PFF's rushing-by-direction table has a row per team: counts are added, the
+  longest run and the season's attempt total are the larger one, and yards and yards after contact
+  per attempt are recomputed from the sums.
+* **Sources.** Each catalogue row (`gold.stat_catalogue` and `gold.card_statistics`) has the `source`
+  the card's tooltip names, set in `src/players/stat_sources.py`. A name starting `pff_`, `pfr_` or
+  `ngs_` says it; the others that are not from nflverse's weekly statistics are listed there, so add a
+  new statistic from another provider to that list.
+* **Formats** come from the name and the data: a rate or percentage is shown as a percent (one stored
+  as a fraction is multiplied by 100). Some PFF rates pass 100% on a handful of chances; they are
+  shown as PFF publishes them.
+
 ## 7. Leakage notes for modelling
 
 Nothing here is a model feature yet. Before it becomes one:
@@ -188,14 +298,24 @@ Nothing here is a model feature yet. Before it becomes one:
   known at the time.
 * `silver.player_game` is the outcome of each game: features must use earlier games only.
 * Injury reports and depth charts need their timestamp compared with kickoff.
+* `bronze.pff_season_*` and the CSV tables are whole-season, like gold.
+* `bronze.pff_week_*` holds PFF's grades as they are now, later regrades included, not as they were
+  known before the next game.
 
 ## 8. Dashboard
 
-The builder exports every bronze (except PFF), silver and gold table to Parquet; DuckDB-WASM in the
-page reads them. The build fails if a column has no definition. A player page is
-`#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. Public data gives a depth and one of
-three directions for a pass, so the maps are grids, not field charts. Defence, kickers and linemen
-have no cards.
+The builder exports every bronze, silver and gold table to Parquet, the `bronze.pff_*` tables
+included; DuckDB-WASM in the page reads them. The build fails if a column has no definition. PFF
+publishes no column dictionary, so its hover text starts with `PFF:` and is read from the column's
+name (`dashboards/pff_definitions.py`: the split `left_deep_`, `blitz_`, a grade, a rank); a name
+it cannot read gets its words. A nested PFF column (a team or score record) is exported as JSON
+text. The card and leaderboard have a **Statistics** selector: **Main card** (QB, RB, WR, TE, Team),
+**Box score**, **PFF summary** and each PFF split (`&group=<name>` in the address when not the default);
+Defensive linemen, Linebackers, Defensive backs, Kickers and Punters start on Box score. A player page is
+`#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
+day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
+three directions for a pass, so the maps are grids, not field charts. Offensive linemen have no
+cards, and defenders, kickers and punters no player page.
 
 The Explorer holds at most 40 million values at once, so **Rows** on a long table shows the columns
 that fit (27 of `nfl_plays`' 372, leaving room for filters); choose others under “Columns” or query the
@@ -212,7 +332,76 @@ own “(2)”, unless its queued change was made on the store's own version. Two
 `localhost` as against `127.0.0.1`, another browser) writing within the same fraction of a second can
 still drop one of the two changes; tabs of one address cannot.
 
-The snapshot and page are local; nothing is hosted. The daily update (§1) refreshes them.
+The percentile card's **Choose statistics** box lists every statistic of the chosen card kind (QB,
+RB, WR, TE or Team) by section, each with a checkbox, plus Show all and Hide all. A hidden statistic
+leaves the card at once; percentiles still rank against the whole pool. The choice is kept per card
+kind in the browser's `localStorage` (`nfl-card-hidden-v1`), so it is not shared across browsers and
+a statistic added later shows by default. In a statistic group other than the main card, the card
+lists only what the player has, and the choice is kept per card kind and group.
+
+The **Leaderboard** tab (`#tab=leaderboard`) ranks every statistic shown on the percentile cards, by
+card kind and season (or **All seasons**, the best single seasons). **All statistics** shows every
+statistic in its own scrolling list, grouped as on the card (with **All seasons**, the first 100 of
+each; in a group other than the main card, which can hold hundreds of statistics, the first 10); choosing one (or clicking its title) gives the full table with a percentile bar, and a name opens
+that card. **Rows** is All by default and can be cut to 5, 10, 25, 50 or 100. Ranking is by value, not by percentile: a lower-is-better
+statistic starts at its smallest value, a neutral one at its largest, and ties share a rank. Percentiles
+are always within their own season. Every player with a value is listed, so
+small samples can lead the rate statistics; those below the card's qualifying minimum carry a † (and no
+number in their percentile dot). **Qualified only** (off by default) leaves them out. A season a source cannot supply says so
+and lists nothing. The card's hidden statistics do not affect the leaderboard. The query is
+`leaderSql` in `dashboards/nfl_card.js`, read from the card tables.
+
+Settings → Theme includes Parchment (the default) and Parchment dark, which share one set of layout
+rules (`[data-theme^="parchment"]` in the template) and differ in colors.
+
+### Stat stability tab
+
+`python3 -m dashboards.build_stat_stability_dashboard` computes the numbers (read-only on the
+warehouse, a few minutes) and writes `dashboards/stat_stability_dashboard.html` and
+`stat_stability_data.json` (both ignored by git, nflverse data only). `--reuse` rebuilds the page
+from the saved JSON. `build_nfl_analysis_dashboard` embeds the last built page in the **Stat
+stability** tab (an iframe that copies the parent's theme colors, so every theme works); with no
+page the tab is left out. **The daily update does not rebuild it**; a second LaunchAgent does,
+Tuesdays at 8:00 Eastern (`config/com.nfl.weekly-stability.plist`, after Monday night's game):
+`python3 -m src.warehouse.weekly_update` recomputes the numbers, then rebuilds the page from the
+existing snapshot (`--reuse`). A step that finds the warehouse locked (the daily update or the PFF
+load is writing) waits 10 minutes and tries again, up to 6 attempts; any other failure stops the run.
+Its log is `data/logs/weekly_stability.log`; a failure raises a
+notification. Install it like the daily one:
+
+```bash
+cp config/com.nfl.weekly-stability.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nfl.weekly-stability.plist
+launchctl kickstart gui/$(id -u)/com.nfl.weekly-stability          # run now
+launchctl bootout gui/$(id -u)/com.nfl.weekly-stability            # stop scheduling
+```
+
+Every stat is the mean of a per-event value over one player's (or team's) events in a regular
+season, registered in `src/analysis/stat_stability.py` with its unit (dropbacks, attempts, carries,
+targets, receptions, games, plays). Entities are quarterbacks, running backs, wide receivers, tight
+ends and teams. A player-season belongs to the entity of his `gold.player_season.role` that season;
+this is a descriptive study, so the whole-season role is fine here and is not a feature for a model.
+Two-point tries, kneels, spikes and playoff games are out.
+
+- **Reliability by sample size**: Cronbach's alpha and Spearman-Brown split-half reliability of a
+  player's first *n* events, over the player-seasons with at least *n* events; the page shows where
+  each curve reaches 0.5 and 0.7.
+- **First K games, next 8 games**: Pearson *r* (Fisher-z 95% interval) between a stat over a
+  player's first K = 1, 2, 3, 4, 6, 8 games and the same stat over his next 8; only player-seasons
+  with K + 8 games count, so a window and its horizon never share a game.
+- **A season, the next season**: the same stat, and the entity's outcome (QB EPA per dropback; RB, WR
+  and TE PPR points per game; team point difference) one season later, for player-seasons with a
+  full season of the stat's own unit in each (300 dropbacks, 280 attempts, 100 carries, 60 targets, 40
+  receptions, 10 games, 800 plays).
+- A statistic a season cannot supply is skipped, not zeroed: target stats skip 2003-2008 (no receiver
+  is named on incomplete passes), CPOE and air yards start in 2006, snap share in 2013. The current
+  season is partial and enters only where a player has the full-season minimum. PFF grades are not in
+  this tab.
+
+The snapshot and page are local; nothing is hosted. The daily update (§1) refreshes the snapshot and
+the page (with the last built stability page inside it). They
+contain PFF's subscription data, so do not share or host them (a hosted copy must leave out
+`bronze.pff_*` and the PFF columns and card rows of the gold tables named in §6).
 
 ## 9. Checks
 

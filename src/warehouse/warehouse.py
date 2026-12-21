@@ -26,6 +26,7 @@ import duckdb
 from src.core.config import get_logger
 from src.core.sql_helpers import count_rows, fetch_count, table_exists
 from src.nflverse.sources import SOURCES
+from src.pff.api_load import TABLES as PFF_API_TABLES
 from src.pff.load_bronze import EXPORTS, GRAIN
 from src.players.season_cards import build_gold
 from src.warehouse.database import connect
@@ -56,10 +57,15 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "gold.player_season_card": ("season", "player_id", "stat"),
     "gold.card_statistics": ("role", "stat"),
     "gold.team_season": ("season", "team"),
+    "gold.team_season_card": ("season", "team", "stat"),
+    "gold.player_stat_card": ("season", "player_id", "stat_group", "stat"),
+    "gold.team_stat_card": ("season", "team", "stat_group", "stat"),
+    "gold.stat_catalogue": ("role", "stat_group", "stat"),
 }
 """Every silver and gold table and the columns identifying one row (none where no key exists)."""
 OPTIONAL_GRAINS: Final[dict[str, tuple[str, ...]]] = {
-    export.qualified_table: GRAIN for export in EXPORTS
+    **{export.qualified_table: GRAIN for export in EXPORTS},
+    **{table.name: table.grain for table in PFF_API_TABLES},
 }
 """PFF tables: checked when loaded, not required, since the files are a paid subscription."""
 

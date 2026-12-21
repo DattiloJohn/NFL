@@ -20,7 +20,7 @@ from dashboards.build_nfl_analysis_dashboard import (
     export_table,
     export_type,
 )
-from dashboards.nfl_definitions import column_definition
+from dashboards.nfl_definitions import column_definition, table_definitions
 from dashboards.page_builder import render_page
 from dashboards.serve import byte_range
 from src.nflverse.fetch import DICTIONARIES
@@ -31,9 +31,11 @@ EMPTY = Manifest(
 
 
 def test_page_embeds_the_script_and_data_safely() -> None:
-    page = render_page("<script>__NFL_CARD__ __DATA__</script>", "card()", EMPTY)
+    template = "<script>__NFL_CARD__ __DATA__</script><script>__STABILITY_PAGE__</script>"
+    page = render_page(template, "card()", EMPTY, "<html></script><b>stability</b></html>")
     assert "card()" in page
-    assert page.count("</script>") == 1
+    assert page.count("</script>") == 2  # a stability page cannot close its own element early
+    assert "null" in render_page(template, "card()", EMPTY)  # not built: the page drops the tab
     with pytest.raises(ValueError, match="exactly once"):
         render_page("__DATA__", "card()", EMPTY)
 
@@ -42,7 +44,10 @@ def test_page_embeds_the_script_and_data_safely() -> None:
 def test_page_script_parses(tmp_path: Path) -> None:
     """Catches a name declared twice between the template and the card script."""
     page = render_page(
-        TEMPLATE.read_text(encoding="utf-8"), CARD_SCRIPT.read_text(encoding="utf-8"), EMPTY
+        TEMPLATE.read_text(encoding="utf-8"),
+        CARD_SCRIPT.read_text(encoding="utf-8"),
+        EMPTY,
+        "<html>stability</html>",
     )
     start = page.index('<script type="module">') + len('<script type="module">')
     module = tmp_path / "page.mjs"
@@ -569,6 +574,18 @@ console.log(JSON.stringify(seen));
     assert run_script(script, tmp_path) == [0, 0, 1, 1]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_refresh_time_reads_as_eastern_time(tmp_path: Path) -> None:
+    script = (
+        template_functions("refreshedText")
+        + """
+const times = ["2026-12-16T13:35:00-05:00", "2027-07-04T11:00:00+00:00"];
+console.log(JSON.stringify(times.map(t => refreshedText(t).replace(/\\s/g, " "))));
+"""
+    )
+    assert run_script(script, tmp_path) == ["12/16/2026 1:35 PM EST", "07/04/2027 7:00 AM EDT"]
+
+
 def test_saved_lists_are_only_written_through_the_queue() -> None:
     template = TEMPLATE.read_text(encoding="utf-8")
     # a write anywhere else would reach this browser and never the shared store
@@ -582,6 +599,39 @@ def test_definitions_prefer_the_project_then_the_source_dictionary(tmp_path: Pat
     assert column_definition("silver.games", "kickoff", tmp_path) is not None
     assert column_definition("bronze.nfl_games", "odd", tmp_path) == "From nflverse."
     assert column_definition("bronze.nfl_games", "nobody_described_this", tmp_path) is None
+
+
+def test_pff_columns_get_pff_definitions_never_nflverse_ones(tmp_path: Path) -> None:
+    for name in DICTIONARIES:
+        content = "[]" if name.endswith(".json") else "field,description\nplayer_id,GSIS id.\n"
+        (tmp_path / name).write_text(content, encoding="utf-8")
+    table = "bronze.pff_week_passing_depth"
+    assert "PFF's player id" in (column_definition(table, "player_id", tmp_path) or "")
+    assert "28 wild card" in (column_definition(table, "week", tmp_path) or "")
+    columns = ["left_deep_yards", "blitz_grades_pass", "blitz_yards", "blitz_sacks", "blitz_hits"]
+    columns += ["blitz_hurries", "blitz_btt_rate", "pressure_to_sack_rate", "grades_pass_rank"]
+    found = table_definitions(table, columns)
+    assert found["left_deep_yards"] == "PFF: Yards (to the left, deep)."
+    assert found["blitz_grades_pass"] == "PFF: Grade (0-100) for passing (against a blitz)."
+    assert found["pressure_to_sack_rate"] == "Share of pressures that ended in a sack."
+    assert found["grades_pass_rank"] == "PFF: Rank on grade (0-100) for passing."
+    assert table_definitions(table, ["never_seen_before"]) == {
+        "never_seen_before": "PFF: Never seen before."
+    }
+
+
+def test_nested_pff_columns_are_exported_as_json_text(tmp_path: Path) -> None:
+    connection = duckdb.connect()
+    connection.execute("CREATE SCHEMA bronze")
+    connection.execute(
+        "CREATE TABLE bronze.pff_games AS SELECT 1 AS id, {'home': 3, 'away': 7} AS score, "
+        "[1, 2] AS group_ids"
+    )
+    entry = export_table(connection, "bronze.pff_games", tmp_path)
+    assert [column.type for column in entry.columns] == ["INTEGER", "VARCHAR", "VARCHAR"]
+    assert [column.role for column in entry.columns] == ["numeric", "category", "category"]
+    written = duckdb.sql(f"SELECT score, group_ids FROM '{tmp_path}/bronze.pff_games.parquet'")
+    assert written.fetchall() == [('{"home":3,"away":7}', "[1,2]")]
 
 
 def test_export_writes_every_row_and_converts_huge_integers(tmp_path: Path) -> None:

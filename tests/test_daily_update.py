@@ -13,7 +13,9 @@ def test_steps_run_in_the_readme_order() -> None:
     assert [step.name for step in daily_update.STEPS] == [
         "download",
         "bronze",
-        "silver and gold",
+        "silver",
+        "PFF",
+        "gold",
         "check",
         "validate",
         "dashboard",
@@ -48,6 +50,25 @@ def test_the_first_failure_stops_the_update_and_notifies(
     assert calls == expected_calls
     assert len(notes) == expected_exit
     assert all("b step" in note for note in notes)
+
+
+def test_an_optional_failure_is_reported_and_the_rest_still_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    notes: list[str] = []
+    monkeypatch.setattr(daily_update, "notify", notes.append)
+
+    def step(name: str, code: int, optional: bool = False) -> daily_update.Step:
+        def main(arguments: list[str] | None) -> int:
+            calls.append(name)
+            return code
+
+        return daily_update.Step(name=name, main=main, optional=optional)
+
+    assert daily_update.main([step("PFF", 1, optional=True), step("check", 0)]) == 1
+    assert calls == ["PFF", "check"]
+    assert notes == ["Failed at the PFF step. See data/logs/daily_update.log."]
 
 
 def test_freshness_reads_build_times_and_finds_a_rebuilt_upstream() -> None:

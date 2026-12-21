@@ -1,4 +1,4 @@
-"""PFF exports load with their season from the file name, and stay out of the snapshot."""
+"""PFF exports load with their season from the file name and carry PFF's table prefix."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dashboards.build_nfl_analysis_dashboard import PRIVATE_PREFIX
+from dashboards.pff_definitions import SUBSCRIPTION_PREFIX
 from src.pff.load_bronze import EXPORTS, load_export
 from src.warehouse.database import connect
 from src.warehouse.warehouse_meta import DataQualityError
@@ -27,5 +27,8 @@ def test_seasons_come_from_file_names_and_new_columns_fill_with_null(tmp_path: P
             load_export(connection, export, tmp_path)
 
 
-def test_every_pff_table_is_private() -> None:
-    assert all(export.qualified_table.startswith(PRIVATE_PREFIX) for export in EXPORTS)
+def test_every_pff_table_carries_the_subscription_prefix() -> None:
+    from src.pff.api_load import TABLES
+
+    assert all(export.qualified_table.startswith(SUBSCRIPTION_PREFIX) for export in EXPORTS)
+    assert all(table.name.startswith(SUBSCRIPTION_PREFIX) for table in TABLES)

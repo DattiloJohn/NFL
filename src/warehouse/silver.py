@@ -214,7 +214,7 @@ def _gate(connection: duckdb.DuckDBPyConnection, table: str, rules: list[Quality
     enforce_quality_rules(connection, table, rules)
 
 
-def _null_outside(column: str, season: str = "season") -> SqlText:
+def null_outside(column: str, season: str = "season") -> SqlText:
     """``column``, NULL in the seasons the source cannot supply it."""
     conditions: list[str] = []
     if column in TARGET_COLUMNS:
@@ -426,7 +426,7 @@ def player_game_select() -> SqlText:
     which he played and recorded nothing would be missing from games, shares and averages. Before
     2013 only statistic lines are known. ``has_stat_line`` tells the two apart.
     """
-    stats = ", ".join(_null_outside(column, "stats.season") for column in PLAYER_STAT_COLUMNS)
+    stats = ", ".join(null_outside(column, "stats.season") for column in PLAYER_STAT_COLUMNS)
     zeros = ", ".join(
         f"{'NULL' if column in UNDEFINED_WITHOUT_PLAYS else 0} AS {column}"
         for column in PLAYER_STAT_COLUMNS

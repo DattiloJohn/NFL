@@ -1,8 +1,10 @@
 """The README §1 update as one call: download changed files, rebuild the warehouse and dashboard.
 
 Each step is an existing module's ``main(argv)``. The first failure stops the run, so the tables
-and the dashboard after it stay as they were, and raises a macOS notification. PFF files are
-added by hand and are not part of it. Scheduled by ``config/com.nfl.daily-update.plist``.
+and the dashboard after it stay as they were, and raises a macOS notification. The PFF step is
+optional: it refreshes the newest season from PFF's API, and its failure is reported without
+stopping the rest. It runs after silver (which gives it the games played) and before gold, which
+reads PFF's tables. Scheduled by ``config/com.nfl.daily-update.plist``.
 
     python -m src.warehouse.daily_update
 """
@@ -20,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from dashboards import build_nfl_analysis_dashboard
 from src.core.config import get_logger
 from src.nflverse import fetch, load_bronze
+from src.pff import api_load
 from src.warehouse import warehouse
 
 logger = get_logger(__name__, timestamped=True)
@@ -33,20 +36,25 @@ class Step(BaseModel):
     name: str
     main: Callable[[list[str] | None], int]
     arguments: tuple[str, ...] = ()
+    optional: bool = False
+    """Whether the later steps still run when it fails."""
 
 
 STEPS: Final[tuple[Step, ...]] = (
     Step(name="download", main=fetch.main),
     Step(name="bronze", main=load_bronze.main),
-    Step(name="silver and gold", main=warehouse.main, arguments=("--layers", "silver", "gold")),
+    Step(name="silver", main=warehouse.main, arguments=("--layers", "silver")),
+    Step(name="PFF", main=api_load.main, arguments=("--current",), optional=True),
+    Step(name="gold", main=warehouse.main, arguments=("--layers", "gold")),
     Step(name="check", main=warehouse.main, arguments=("--check",)),
     Step(name="validate", main=warehouse.main, arguments=("--validate",)),
     Step(name="dashboard", main=build_nfl_analysis_dashboard.main),
 )
 
 
-def run(steps: Sequence[Step]) -> str | None:
-    """Run the steps in order; return the name of the one that failed, or None."""
+def run(steps: Sequence[Step]) -> list[str]:
+    """Run the steps in order up to a required failure; return the names of those that failed."""
+    failed: list[str] = []
     for step in steps:
         logger.info("%s: started", step.name)
         started = time.perf_counter()
@@ -57,8 +65,10 @@ def run(steps: Sequence[Step]) -> str | None:
             code = 1
         logger.info("%s: exit %s after %.0f s", step.name, code, time.perf_counter() - started)
         if code:
-            return step.name
-    return None
+            failed.append(step.name)
+            if not step.optional:
+                break
+    return failed
 
 
 def notify(message: str) -> None:
@@ -72,11 +82,12 @@ def notify(message: str) -> None:
 def main(steps: Sequence[Step] = STEPS) -> int:
     """Command-line entry point: 0 when every step succeeded."""
     failed = run(steps)
-    if failed is None:
+    if not failed:
         logger.info("daily update finished")
         return 0
-    logger.error("daily update failed at: %s", failed)
-    notify(f"Failed at the {failed} step. See data/logs/daily_update.log.")
+    named = " and ".join(failed)
+    logger.error("daily update failed at: %s", named)
+    notify(f"Failed at the {named} step. See data/logs/daily_update.log.")
     return 1
 
 

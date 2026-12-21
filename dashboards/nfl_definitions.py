@@ -2,7 +2,8 @@
 
 A definition is looked up in this order: written here for the table, the nflverse dictionary of
 the table's source, written here for every table, then any nflverse dictionary. The builder stops
-on a column nothing describes, so every exported column has a definition.
+on a column nothing describes, so every exported column has a definition. PFF tables use
+:mod:`dashboards.pff_definitions` only.
 """
 
 # ruff: noqa: E501  (one definition per line reads better than wrapped strings)
@@ -10,11 +11,12 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Final
 
+from dashboards.pff_definitions import SUBSCRIPTION_PREFIX, pff_definition
 from src.nflverse.fetch import DICTIONARIES, dictionary_directory
 
 TABLE_DICTIONARIES: Final[Mapping[str, tuple[str, ...]]] = {
@@ -147,6 +149,73 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
     "bronze.nfl_teams": _TEAM_BRANDING,
     "bronze.nfl_games": {"ftn": "FTN's game id."},
     "gold.player_season": {
+        "pff_grade_offense": "PFF's overall offense grade, 0-100 (regular season, from 2006). PFF subscription data.",
+        "pff_grade_pass": "PFF's passing grade, 0-100 (regular season, from 2006). PFF subscription data.",
+        "pff_grade_run": "PFF's running grade, 0-100 (regular season, from 2006). PFF subscription data.",
+        "pff_grade_route": "PFF's route-running grade, 0-100 (regular season, from 2006). PFF subscription data.",
+        "pff_pressure_to_sack_rate": "Percent of the pressures a passer faced that ended in a sack (PFF, from 2006; lower is better).",
+        "pff_yprr": "Receiving yards per route run (PFF, from 2006).",
+        "pff_big_time_throw_rate": "Percent of his attempts PFF charted as big-time throws (PFF, from 2006). PFF subscription data.",
+        "pff_turnover_worthy_rate": "Percent of his dropbacks PFF charted as turnover-worthy plays (PFF, from 2006; lower is better). PFF subscription data.",
+        "pff_accuracy_rate": "PFF's adjusted completion percent: completions plus drops and throwaways, over aimed passes (PFF, from 2006). PFF subscription data.",
+        "pff_grade_pressure": "PFF's passing grade on dropbacks under pressure, 0-100 (from 2006). PFF subscription data.",
+        "pff_grade_blitz": "PFF's passing grade on dropbacks against a blitz, 0-100 (from 2006). PFF subscription data.",
+        "pff_grade_deep": "PFF's passing grade on deep passes, 0-100 (from 2006). PFF subscription data.",
+        "pff_drop_rate": "Percent of catchable passes thrown to him that he dropped (PFF, from 2006; lower is better). PFF subscription data.",
+        "pff_contested_catch_rate": "Percent of contested targets he caught (PFF, from 2016; 2015 was not charted). PFF subscription data.",
+        "pff_slot_rate": "Percent of his snaps lined up in the slot (PFF, from 2006). PFF subscription data.",
+        "pff_grade_hands": "PFF's hands grade for catching, 0-100 (from 2006). PFF subscription data.",
+        "pff_yards_after_contact": "Yards gained after contact per carry (PFF, from 2006). PFF subscription data.",
+        "pff_elusive_rating": "PFF's elusive rating: his rushing success beyond what his blocking gave him (from 2006). PFF subscription data.",
+        "pff_breakaway_percent": "Percent of his rushing yards that came on breakaway runs (PFF, from 2006). PFF subscription data.",
+        "hurry_rate": "Percent of his dropbacks on which Pro Football Reference charted a hurry (2018+). Empty when its pressure counts exceed the dropbacks of the games it covers.",
+        "blitzed_rate": "Percent of his dropbacks against a blitz, per Pro Football Reference (2018+); same covered games as hurry_rate.",
+        "bad_throw_rate": "Percent of his pass attempts Pro Football Reference charted as bad throws (2018+); same covered games as hurry_rate.",
+        "qb_hit_rate": "Percent of his dropbacks on which he was hit, sacks included (from 2006; the source's 1999-2005 flags are zero-filled or partial). Empty below 10 dropbacks.",
+        "expected_completion_pct": "Next Gen Stats: mean completion probability of his throws, as a percent (2016+, qualifiers only).",
+        "air_yards_differential": "Next Gen Stats: his average completed air yards minus his average intended air yards (2016+, qualifiers only).",
+        "air_yards_to_sticks": "Next Gen Stats: how far past the first-down marker his average pass travels, in yards (2016+, qualifiers only).",
+        "rush_pct_over_expected": "Next Gen Stats: percent of his carries that gained more than the model expected (2018+, qualifiers only).",
+        "rush_efficiency": "Next Gen Stats rushing efficiency: yards travelled per yard gained; lower is better (2016+, qualifiers only).",
+        "time_to_los": "Next Gen Stats: seconds from the handoff to the line of scrimmage (2016+, qualifiers only).",
+        "eight_defenders_rate": "Next Gen Stats: percent of his carries against eight or more defenders in the box (2016+, qualifiers only).",
+        "cushion": "Next Gen Stats: average yards between him and the nearest defender at the snap (2016+, qualifiers only).",
+        "expected_yac": "Next Gen Stats: average yards after the catch the model expected (2016+, qualifiers only).",
+        "rush_yards_before_contact": "Rushing yards before first contact per carry, from Pro Football Reference weekly sums (2018+).",
+        "rush_yards_after_contact": "Rushing yards after first contact per carry, from Pro Football Reference weekly sums (2018+).",
+        "broken_tackle_rate": "Tackles he broke on rushes per 100 carries, from Pro Football Reference weekly sums (2018+).",
+        "shotgun_rate": "Percent of his dropbacks (quarterbacks) or carries (running backs) from the shotgun. Empty below 10 plays.",
+        "no_huddle_rate": "Percent of his dropbacks run without a huddle (from 2006; the source's 1999-2005 flags are zero-filled or partial). Empty below 10 dropbacks.",
+        "play_action_rate": "Percent of his dropbacks FTN charted as play action (2022+). Empty below 10 charted dropbacks.",
+        "win_probability_added": "Sum of the win probability added on his dropbacks, carries or targets (kneels and spikes left out; empty for receivers in 2003-2008, when only completions name a target).",
+        "outside_run_rate": "Running backs: percent of his carries with a charted gap that went through the end or tackle gap. Empty below 10 such carries.",
+        "middle_target_rate": "Wide receivers and tight ends: percent of his targets thrown over the middle (from 2009: 2003-2008 name the target on completions only). Empty below 10 such targets.",
+        "pff_grade_short": "PFF's passing grade on short passes, 0-100 (from 2006). PFF subscription data.",
+        "pff_grade_medium": "PFF's passing grade on medium passes, 0-100 (from 2006). PFF subscription data.",
+        "pff_grade_quick": "PFF's passing grade on throws released in under 2.5 seconds, 0-100 (from 2006). PFF subscription data.",
+        "pff_grade_long_pocket": "PFF's passing grade on throws released after 2.5 seconds or more, 0-100 (from 2006). PFF subscription data.",
+        "pff_zone_run_rate": "Percent of his zone-or-gap designed runs that were zone runs (PFF; 2006 and 2014+, the other seasons were not charted). PFF subscription data.",
+        "pff_yprr_zone": "Receiving yards per route run against zone coverage (PFF, from 2014). PFF subscription data.",
+        "pff_yprr_man": "Receiving yards per route run against man coverage (PFF, from 2014). PFF subscription data.",
+        "passing_yards_per_game": "Passing yards per game played.",
+        "rushing_yards_per_game": "Rushing yards per game played.",
+        "receiving_yards_per_game": "Receiving yards per game played.",
+        "receptions_per_game": "Receptions per game played.",
+        "targets_per_game": "Targets per game played. Empty for 2003-2008, when the source names no receiver on an incomplete pass.",
+        "pass_td_rate": "Touchdown passes as a percent of pass attempts.",
+        "interception_rate": "Interceptions as a percent of pass attempts.",
+        "rush_td_rate": "Rushing touchdowns as a percent of carries.",
+        "rush_first_down_rate": "Rushing first downs as a percent of carries.",
+        "receiving_td_rate": "Receiving touchdowns as a percent of targets. Empty for 2003-2008, when the source names no receiver on an incomplete pass.",
+        "fumble_rate": "Fumbles lost per 100 touches (carries plus receptions).",
+        "third_down_success_rate": "Percent of his plays on third down with positive EPA: a quarterback's dropbacks, a runner's carries, a receiver's targets (empty for receivers in 2003-2008, when only completions name a target). Empty below 10 such plays; kneels and spikes are left out.",
+        "red_zone_epa": "Mean EPA of his plays inside the opponent's 20, counted as for third_down_success_rate. Empty below 10 such plays.",
+        "red_zone_success_rate": "Percent of his plays inside the opponent's 20 with positive EPA, counted as for third_down_success_rate. Empty below 10 such plays.",
+        "two_minute_epa": "Mean EPA of his plays in the last two minutes of a half, counted as for third_down_success_rate. Empty below 10 such plays.",
+        "deep_pass_rate": "Quarterbacks: percent of his passes thrown 20 or more air yards (from 2006).",
+        "deep_target_rate": "Wide receivers and tight ends: percent of his targets 20 or more air yards downfield (from 2009).",
+        "explosive_pass_rate": "Quarterbacks: percent of his pass attempts that gained 20 or more yards.",
+        "explosive_catch_rate": "Wide receivers and tight ends: percent of his receptions that gained 20 or more yards.",
         "completions": "Completed passes.",
         "attempts": "Pass attempts.",
         "passing_yards": "Passing yards.",
@@ -213,12 +282,12 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "two_point_conversions": "Two-point conversions he threw, ran or caught.",
         "fumble_recovery_tds": "Touchdowns on recovered fumbles; scored in PPR for QB, RB, WR and TE only.",
         "receiving_air_yards": "Air yards on passes thrown to him, incomplete ones included (from 2009).",
-        "air_yards_share": "His share of the team's air yards, 0 to 1 (from 2009).",
+        "air_yards_share": "His share of the team's air yards, as a percent; below 0 when his air yards are negative (from 2009).",
         "ppr_points": "PPR fantasy points under the project's ppr_v2 rules (src/players/scoring.py).",
         "source_ppr_points": "PPR fantasy points as nflverse scored them.",
         "fumbles_lost": "Fumbles lost on sacks, rushes and receptions.",
         "targets": "Passes thrown to him. Empty for 2003-2008, when the source names no receiver on an incomplete pass.",
-        "snap_share": "Share of the team's offensive snaps he played, 0 to 1 (from 2013).",
+        "snap_share": "Share of the team's offensive snaps he played, as a percent, 0 to 100 (from 2013).",
         "offense_snaps": "Offensive snaps played (from 2013).",
     },
     "gold.team_season": {
@@ -235,18 +304,91 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "dropback_rate": "Percent of offensive plays that were quarterback dropbacks.",
         "defense_epa_per_play": "Mean EPA allowed per pass or run play (lower is better).",
         "defense_success_rate": "Percent of opponents' plays with positive EPA (lower is better).",
+        "points_per_game": "Points scored per regular-season game.",
+        "points_allowed_per_game": "Points allowed per regular-season game.",
+        "point_difference_per_game": "Points scored minus points allowed, per game.",
+        "offense_pass_epa": "Mean EPA per offensive quarterback dropback.",
+        "offense_rush_epa": "Mean EPA per designed rush on offense.",
+        "defense_pass_epa": "Mean EPA allowed per dropback (lower is better).",
+        "defense_rush_epa": "Mean EPA allowed per designed rush (lower is better).",
+        "pff_points_per_drive": "Points the offense scored per drive (PFF team stats).",
+        "pff_explosive_play_rate": "Percent of offensive plays PFF counts as explosive (PFF).",
+        "pff_third_down_rate": "Percent of third downs converted (PFF).",
+        "pff_red_zone_rate": "Percent of red-zone trips converted to a touchdown (PFF).",
+        "pff_offensive_turnovers": "Turnovers by the offense (PFF).",
+        "pff_passer_rating": "The offense's passer rating (PFF).",
+        "pff_pressure_rate_against": "Percent of dropbacks the offense faced pressure on (PFF; lower is better).",
+        "pff_points_per_drive_allowed": "Points the defense allowed per drive (PFF).",
+        "pff_explosive_play_rate_allowed": "Percent of opponents' plays PFF counts as explosive (PFF).",
+        "pff_defensive_turnovers": "Takeaways by the defense (PFF).",
+        "pff_passer_rating_allowed": "Passer rating the defense allowed (PFF).",
+        "pff_pressure_rate": "Percent of opponents' dropbacks the defense pressured (PFF).",
+        "pff_stuff_rate": "Percent of opponents' runs stopped for no gain or a loss (PFF).",
+    },
+    "gold.team_season_card": {
+        "season": "Season, named by the year it starts in.",
+        "team": "Team code.",
+        "team_name": "The name the franchise played under that season.",
+        "wins": "Regular-season wins.",
+        "losses": "Regular-season losses.",
+        "ties": "Regular-season ties.",
+        "stat": "Column of gold.team_season the row shows.",
+        "value": "The team's value for the statistic.",
+        "label": "Name shown on the card.",
+        "direction": "Whether higher, lower or neither is better.",
+        "number_format": "How the card prints the value.",
+        "section": "Heading the card groups the row under.",
+        "sort_order": "Position of the row on the card.",
+        "pool_size": "Teams ranked for the statistic that season.",
+        "percentile": "1-100 against the season's other teams; 100 is best (reversed where lower is better).",
+    },
+    "gold.player_stat_card": {
+        "role": "Position the card is for: QB, RB, WR, TE, DL, LB, DB (nflverse position groups; edge rushers are often LB), K or P.",
+        "games": "Regular-season games: for DL, LB, DB, K and P those with a row in the weekly statistics.",
+        "qualified": "Main-card minimum for QB, RB, WR, TE; half the team's games for DL, LB, DB; 1 field goal attempt (K) or 2.5 punts (P) per team game.",
+        "stat_group": "Set of statistics: box (nflverse, PFR, Next Gen Stats, snaps) or one PFF set (pff_*, paid data).",
+        "stat": "Which statistic the row holds; pff_<table>_..__<column> for PFF's.",
+        "value": "The season's value; rates are percents. Statistics not charted that season have no row.",
+        "pool_size": "Qualified players of the season and position with a value.",
+        "percentile": "1-100 against the qualified pool; 100 is best (highest where neither direction is better). Empty without a pool.",
+    },
+    "gold.team_stat_card": {
+        "wins": "Regular-season wins.",
+        "losses": "Regular-season losses.",
+        "ties": "Regular-season ties.",
+        "qualified": "Always true: every team is ranked.",
+        "stat_group": "Set of statistics: box (nflverse team box score) or one PFF set (pff_*, paid data).",
+        "stat": "Which statistic the row holds; pff_<table>_..__<column> for PFF's.",
+        "value": "The season's value; rates are percents. Statistics not charted that season have no row.",
+        "pool_size": "Teams with a value that season.",
+        "percentile": "1-100 against the season's teams; 100 is best (highest where neither direction is better).",
+    },
+    "gold.stat_catalogue": {
+        "role": "QB, RB, WR, TE, DL, LB, DB, K, P or TEAM.",
+        "stat_group": "Set of statistics, as in gold.player_stat_card and gold.team_stat_card.",
+        "group_label": "The set's name, as the card shows it.",
+        "stat": "Which statistic the row describes.",
+        "label": "Name shown on the card.",
+        "direction": "Whether higher, lower or neither is better (read from the statistic's name).",
+        "number_format": "How the card prints the value.",
+        "section": "Heading the card groups the row under.",
+        "sort_order": "Position of the row within its card.",
+        "source": "Website or provider the statistic comes from, as the card's tooltip names it.",
     },
     "gold.card_statistics": {
-        "role": "Position group the card is for.",
-        "stat": "Column of gold.player_season the row shows.",
+        "role": "Position group the card is for: QB, RB, WR, TE or TEAM.",
+        "stat": "Column of gold.player_season (gold.team_season for TEAM) the row shows.",
         "label": "Name shown on the card.",
         "direction": "Whether higher, lower or neither is better.",
         "number_format": "How the card prints the value.",
         "sort_order": "Position of the row on the card.",
+        "section": "Heading the card groups the row under.",
+        "source": "Website or provider the statistic comes from, as the card's tooltip names it.",
     },
 }
 
 COMMON_COLUMNS: Final[Mapping[str, str]] = {
+    "section": "Heading the card groups the row under.",
     "season": "Season, named by the year it starts in.",
     "kickoff": "Scheduled kickoff, Eastern wall-clock time (empty in 1999).",
     "team_name": "The name the franchise played under that season.",
@@ -362,8 +504,16 @@ def dictionary(name: str, directory: Path) -> Mapping[str, str]:
     return found
 
 
-def column_definition(table: str, column: str, directory: Path | None = None) -> str | None:
-    """What ``table.column`` holds, or ``None`` if nothing describes it."""
+def column_definition(
+    table: str, column: str, directory: Path | None = None, siblings: Collection[str] = ()
+) -> str | None:
+    """What ``table.column`` holds, or ``None`` if nothing describes it.
+
+    PFF tables never use nflverse's dictionaries, whose names mean something else there; the
+    table's other columns (``siblings``) tell a PFF split from part of a name.
+    """
+    if table.startswith(SUBSCRIPTION_PREFIX):
+        return TABLE_COLUMNS.get(table, {}).get(column) or pff_definition(column, siblings)
     folder = directory or dictionary_directory()
     hand = TABLE_COLUMNS.get(table, {}).get(column)
     if hand:
@@ -385,7 +535,8 @@ def table_definitions(table: str, columns: Sequence[str]) -> dict[str, str]:
     Raises:
         KeyError: If a column has none.
     """
-    found = {column: column_definition(table, column) for column in columns}
+    names = frozenset(columns)
+    found = {column: column_definition(table, column, siblings=names) for column in columns}
     missing = [column for column, definition in found.items() if definition is None]
     if missing:
         raise KeyError(f"{table}: no definition for {', '.join(missing)}")

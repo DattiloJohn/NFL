@@ -2,7 +2,9 @@
 
 Each table of the bronze, silver and gold schemas is exported to one compressed Parquet file in
 ``nfl_analysis_parquet/`` (next to this file, gitignored) and a manifest of them (rows, columns,
-types, definitions) is embedded in the page, which reads the files in the browser. Every column
+types, definitions) is embedded in the page, which reads the files in the browser. The snapshot and
+page hold PFF's subscription data (``bronze.pff_*``): they stay on this machine, never committed,
+shared or hosted. Every column
 carries a definition from :mod:`dashboards.nfl_definitions`; the build stops on one without. The
 new files replace the old folder only when every table has succeeded.
 
@@ -33,6 +35,8 @@ from src.warehouse.database import connect
 logger = get_logger(__name__)
 
 TEMPLATE: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_template.html"
+STABILITY_PAGE: Final[Path] = DASHBOARD_DIRECTORY / "stat_stability_dashboard.html"
+"""The stability dashboard's last built page (``build_stat_stability_dashboard``), shown in its tab."""
 CARD_SCRIPT: Final[Path] = DASHBOARD_DIRECTORY / "nfl_card.js"
 PAGE: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_dashboard.html"
 MANIFEST: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_data.json"
@@ -42,8 +46,6 @@ SCHEMAS: Final[tuple[str, ...]] = ("gold", "silver", "bronze")
 RANGE_READ_BYTES: Final[int] = 95_000_000
 """Files larger than this are read by the page in byte ranges, never loaded whole."""
 ZSTD_LEVEL: Final[int] = 9
-PRIVATE_PREFIX: Final[str] = "bronze.pff_"
-PRIVATE_REASON: Final[str] = "PFF subscription data: kept in the warehouse only."
 
 Role = Literal["numeric", "date", "category"]
 NUMERIC_PREFIXES: Final[tuple[str, ...]] = (
@@ -112,11 +114,20 @@ def quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def is_nested(column_type: str) -> bool:
+    """Whether a column holds a record, list, map or JSON, which the page shows as text."""
+    return column_type.startswith(("STRUCT", "MAP", "UNION")) or column_type.endswith(("]", "JSON"))
+
+
 def export_type(column_type: str) -> str:
     """The type a column is exported as: the browser reader has no 128-bit or TIME values."""
     if column_type in ("HUGEINT", "UHUGEINT", "UBIGINT"):
         return "DOUBLE"
-    if column_type.startswith(("TIME ", "INTERVAL")) or column_type == "TIME":
+    if (
+        column_type.startswith(("TIME ", "INTERVAL"))
+        or column_type == "TIME"
+        or is_nested(column_type)
+    ):
         return "VARCHAR"
     return column_type
 
@@ -135,6 +146,15 @@ def staged_directory(target: Path) -> Iterator[Path]:
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def _selected(column: str, column_type: str) -> str:
+    """The column as the file holds it: a record or list as JSON text."""
+    if is_nested(column_type):
+        return f"CAST(to_json({quoted(column)}) AS VARCHAR) AS {quoted(column)}"
+    if export_type(column_type) == column_type:
+        return quoted(column)
+    return f"CAST({quoted(column)} AS {export_type(column_type)}) AS {quoted(column)}"
+
+
 def export_table(connection: duckdb.DuckDBPyConnection, table: str, directory: Path) -> TableEntry:
     """Write ``table`` to ``directory`` and describe it.
 
@@ -149,12 +169,7 @@ def export_table(connection: duckdb.DuckDBPyConnection, table: str, directory: P
         for row in connection.execute(f"DESCRIBE {identifier}").fetchall()
     ]
     definitions = table_definitions(table, [column for column, _ in described])
-    selected = ", ".join(
-        quoted(column)
-        if export_type(column_type) == column_type
-        else f"CAST({quoted(column)} AS {export_type(column_type)}) AS {quoted(column)}"
-        for column, column_type in described
-    )
+    selected = ", ".join(_selected(column, column_type) for column, column_type in described)
     path = directory / f"{table}.parquet"
     connection.execute(
         f"COPY (SELECT {selected} FROM {identifier}) TO '{path}' "
@@ -204,10 +219,6 @@ def export_snapshot() -> Manifest:
     with staged_directory(target) as directory, connect(read_only=True) as connection:
         connection.execute("SET enable_progress_bar = false")
         for table in warehouse_tables(connection):
-            if table.startswith(PRIVATE_PREFIX):
-                rows = count_rows(connection, table)
-                left_out.append(LeftOut(table=table, rows=rows, reason=PRIVATE_REASON))
-                continue
             entry = export_table(connection, table, directory)
             tables.append(entry)
             logger.info("%s: %s rows, %.1f MB", table, f"{entry.rows:,}", entry.bytes / 1e6)
@@ -235,8 +246,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         manifest = export_snapshot()
         MANIFEST.write_text(manifest.model_dump_json(), encoding="utf-8")
+    stability = STABILITY_PAGE.read_text(encoding="utf-8") if STABILITY_PAGE.exists() else None
+    if stability is None:
+        logger.warning("%s is missing: the Stat stability tab is left out", STABILITY_PAGE.name)
     page = render_page(
-        TEMPLATE.read_text(encoding="utf-8"), CARD_SCRIPT.read_text(encoding="utf-8"), manifest
+        TEMPLATE.read_text(encoding="utf-8"),
+        CARD_SCRIPT.read_text(encoding="utf-8"),
+        manifest,
+        stability,
     )
     PAGE.write_text(page, encoding="utf-8")
     logger.info(

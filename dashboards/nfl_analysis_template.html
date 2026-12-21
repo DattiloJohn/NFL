@@ -79,6 +79,7 @@ code, pre, .mono { font-family: var(--mono); font-size: calc(12.5px * var(--text
 .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: calc(13px * var(--text-scale)); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .facts b { color: var(--ink); font-weight: 600; }
 .facts .times { flex-basis: 100%; display: grid; gap: 2px; }
+.facts .times > span { white-space: nowrap; }
 details.left-out { font-size: calc(13px * var(--text-scale)); color: var(--ink-2); }
 details.left-out summary { cursor: pointer; color: var(--accent); }
 details.left-out ul { margin: 6px 0 0; padding-left: 18px; }
@@ -112,47 +113,59 @@ table.data.health-table td:last-child { white-space: normal; min-width: 220px; }
 .model-calc input { min-width: 0; }
 .model-calc .model-expr { flex: 1 1 260px; font-family: var(--mono); }
 #model-status.error { color: var(--ref); }
-/* Parchment, the default theme: cream cards on tan, brown and amber serif headings, gold rules. Light and flat. */
-:root[data-theme="parchment"] { --single: #9a6500; }
-:root[data-theme="parchment"]:not([style*="--display"]) :is(h1, h2, h3) { font-family: "Times New Roman", Times, serif; font-weight: 700; }
-:root[data-theme="parchment"] h1 { color: #554000; font-size: calc(32px * var(--text-scale)); }
-:root[data-theme="parchment"] h2 { color: #9a6b00; font-size: calc(20px * var(--text-scale)); }
-:root[data-theme="parchment"] h3 { color: #554000; font-size: calc(16px * var(--text-scale)); }   /* brown is for what can be clicked */
+/* Parchment, the default theme: cream cards on tan, brown and amber serif headings, gold rules. Light and flat.
+   Parchment dark (data-theme="parchment-dark") shares every rule below and only swaps the browns for lamplit cream and amber. */
+:root[data-theme^="parchment"] { --single: #9a6500; }
+:root[data-theme^="parchment"]:not([style*="--display"]) :is(h1, h2, h3) { font-family: "Times New Roman", Times, serif; font-weight: 700; }
+:root[data-theme^="parchment"] h1 { color: #554000; font-size: calc(32px * var(--text-scale)); }
+:root[data-theme^="parchment"] h2 { color: #9a6b00; font-size: calc(20px * var(--text-scale)); }
+:root[data-theme^="parchment"] h3 { color: #554000; font-size: calc(16px * var(--text-scale)); }   /* brown is for what can be clicked */
 /* labels in sentence case, not tracked capitals; the line above the title goes */
-:root[data-theme="parchment"] .eyebrow { font: 600 calc(13px * var(--text-scale))/1.3 var(--body); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
-:root[data-theme="parchment"] .masthead > .eyebrow { display: none; }
+:root[data-theme^="parchment"] .eyebrow { font: 600 calc(13px * var(--text-scale))/1.3 var(--body); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
+:root[data-theme^="parchment"] .masthead > .eyebrow { display: none; }
 /* a short header, so the work starts higher: the facts in one line and Settings in the corner */
-:root[data-theme="parchment"] .masthead { position: relative; justify-items: center; text-align: center; border-bottom: 0; gap: 4px; margin-bottom: 8px; }
-:root[data-theme="parchment"] .masthead .facts .times { flex-basis: auto; display: flex; gap: 18px; }
-:root[data-theme="parchment"] .masthead :is(.facts, .facts .times) { justify-content: center; justify-items: center; }
-:root[data-theme="parchment"] .masthead :is(.settings, .left-out) { justify-self: center; text-align: left; }
-@media (min-width: 901px) { :root[data-theme="parchment"] .masthead .settings { position: absolute; top: 0; right: 0; justify-self: end; z-index: 40; } }
-:root[data-theme="parchment"] .masthead .settings[open] { box-shadow: 0 10px 28px rgba(85, 64, 0, 0.22); }
+:root[data-theme^="parchment"] .masthead { position: relative; justify-items: center; text-align: center; border-bottom: 0; gap: 4px; margin-bottom: 8px; }
+:root[data-theme^="parchment"] .masthead .facts .times { flex-basis: auto; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+:root[data-theme^="parchment"] .masthead :is(.facts, .facts .times) { justify-content: center; justify-items: center; }
+:root[data-theme^="parchment"] .masthead :is(.settings, .left-out) { justify-self: center; text-align: left; }
+@media (min-width: 901px) { :root[data-theme^="parchment"] .masthead .settings { position: absolute; top: 0; right: 0; justify-self: end; z-index: 40; } }
+:root[data-theme^="parchment"] .masthead .settings[open] { box-shadow: 0 10px 28px rgba(85, 64, 0, 0.22); }
 /* a rule that fades out to both sides of a small diamond */
-:root[data-theme="parchment"] .masthead::after {
+:root[data-theme^="parchment"] .masthead::after {
   content: "◇"; justify-self: stretch; color: var(--accent); line-height: 1;
   background: linear-gradient(90deg, transparent, #a08a4d) left center / calc(50% - 24px) 2px no-repeat,
     linear-gradient(270deg, transparent, #a08a4d) right center / calc(50% - 24px) 2px no-repeat;
 }
 /* tabs like a note app's: the open one is a cream page joined to what is under it */
-:root[data-theme="parchment"] .tabs button {
+:root[data-theme^="parchment"] .tabs button {
   display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0;
 }
-:root[data-theme="parchment"] .tabs button[aria-selected="true"] { background: var(--surface); border-color: var(--rule); }
-:root[data-theme="parchment"] .tabs svg {
+:root[data-theme^="parchment"] .tabs button[aria-selected="true"] { background: var(--surface); border-color: var(--rule); }
+:root[data-theme^="parchment"] .tabs svg {
   display: inline-block; width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
 /* paper has square-ish corners; the rail is a flat sidebar parted by rules, not a stack of boxes */
-:root[data-theme="parchment"] .card { border-radius: 4px; }
-:root[data-theme="parchment"] .rail .card { background: none; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: 4px 6px 16px; }
-:root[data-theme="parchment"] input { accent-color: var(--accent); }
+:root[data-theme^="parchment"] .card { border-radius: 4px; }
+:root[data-theme^="parchment"] .rail .card { background: none; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: 4px 6px 16px; }
+:root[data-theme^="parchment"] input { accent-color: var(--accent); }
 /* field edges at 3:1, and a darker number color on the editor's ground */
-:root[data-theme="parchment"] :is(input[type="search"], input[type="text"], input[type="number"], input[type="date"], select, textarea, .picker) { border-color: #8f7a2e; }
-:root[data-theme="parchment"] .cm-editor { --pc-neutral: #4f3fb8; }
+:root[data-theme^="parchment"] :is(input[type="search"], input[type="text"], input[type="number"], input[type="date"], select, textarea, .picker) { border-color: #8f7a2e; }
+:root[data-theme^="parchment"] .cm-editor { --pc-neutral: #4f3fb8; }
 @media (max-width: 600px) {   /* all four tabs on a phone */
-  :root[data-theme="parchment"] .tabs svg { display: none; }
-  :root[data-theme="parchment"] .tabs button { flex: 1 1 auto; justify-content: center; white-space: normal; padding-inline: 6px; }
+  :root[data-theme^="parchment"] .tabs svg { display: none; }
+  :root[data-theme^="parchment"] .tabs button { flex: 1 1 auto; justify-content: center; white-space: normal; padding-inline: 6px; }
 }
+/* Parchment dark: dark brown paper, cream ink, amber headings and rules */
+:root[data-theme="parchment-dark"] { --single: #eeb347; background: var(--bg); }
+:root[data-theme="parchment-dark"] :is(h1, h3) { color: #fbf0c8; }
+:root[data-theme="parchment-dark"] h2 { color: #eeb347; }
+:root[data-theme="parchment-dark"] .masthead .settings[open] { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); }
+:root[data-theme="parchment-dark"] .masthead::after {
+  background: linear-gradient(90deg, transparent, #8a7438) left center / calc(50% - 24px) 2px no-repeat,
+    linear-gradient(270deg, transparent, #8a7438) right center / calc(50% - 24px) 2px no-repeat;
+}
+:root[data-theme="parchment-dark"] :is(input[type="search"], input[type="text"], input[type="number"], input[type="date"], select, textarea, .picker) { border-color: #a38f55; }
+:root[data-theme="parchment-dark"] .cm-editor { --pc-neutral: #9085e9; }
 /* Ember (a copy is kept in dashboards/themes/ember.json): warm near-black cards and an orange accent, in a rounded frame on an amber glow.
    A chart's only series is orange; several series keep the shared dark colors, where orange would blur into amber and red. */
 .tabs svg { display: none; }
@@ -439,6 +452,23 @@ table.data.st-columns .st-def { color: var(--muted); width: 55%; min-width: calc
 .st-elsewhere:empty { display: none; }
 /* Player percentile card: label, a 0-100 track and the value on each row. */
 details.card > summary h2 { display: inline; font-size: calc(18px * var(--text-scale)); }
+.pc-picker { margin: 0 0 12px; }
+.pc-picker summary { cursor: pointer; color: var(--accent); font-size: calc(13px * var(--text-scale)); width: fit-content; }
+.pc-picker summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pc-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(190px * var(--text-scale)), 1fr)); gap: 10px 16px; margin: 10px 0 6px; }
+.pc-picks fieldset { border: 0; border-top: 1px solid var(--rule); margin: 0; padding: 4px 0 0; min-width: 0; }
+.pc-picks legend { font: 600 calc(12.5px * var(--text-scale)) var(--display); padding-right: 6px; color: var(--ink); }
+.pc-picks label { display: block; font-size: calc(12.5px * var(--text-scale)); color: var(--ink-2); padding: 2px 0; cursor: pointer; }
+.pc-pick-actions { display: flex; gap: 14px; }
+.lb-check { align-self: end; display: flex; align-items: center; gap: 6px; padding-bottom: 5px; font-size: calc(12.5px * var(--text-scale)); color: var(--ink-2); cursor: pointer; }
+.lb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(calc(280px * var(--text-scale)), 100%), 1fr)); gap: 12px 16px; margin: 8px 0 4px; align-items: start; }
+.lb-block { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 400px; }
+.lb-block .table-wrap { max-height: 360px; }
+.lb-block h4 { margin: 0 0 4px; font-size: calc(13px * var(--text-scale)); }
+.lb-block h4 small, .lb-block td small { color: var(--muted); font-weight: 400; }
+.lb-block table.data td { white-space: normal; }
+.lb-block table.data td.num { white-space: nowrap; }
+.lb-track { width: clamp(72px, 14vw, calc(130px * var(--text-scale))); }
 .pc-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 12px; }
 .pc-controls .field.grow { flex: 1 1 200px; max-width: calc(320px * var(--text-scale)); }
 .pc-controls .field.role { flex: 0 0 calc(110px * var(--text-scale)); }
@@ -604,6 +634,7 @@ window.pageSettings = (() => {
   // [name, mode, bg, surface, wash, rule, grid, ink, ink-2, muted, accent, text on accent, reference line]
   const THEMES = {
     "parchment": ["Parchment", "light", "#ece0a9", "#f2f3c3", "#e9dc9c", "#cdb565", "#e2dc9f", "#100e00", "#3f3200", "#66571c", "#7a5009", "#fffbe0", "#b3261e"],
+    "parchment-dark": ["Parchment dark", "dark", "#1c170c", "#272112", "#332a16", "#6a5828", "#4a3e1e", "#fbf3d9", "#eadfb5", "#c9b98c", "#eeb347", "#1a1200", "#ff8a7a"],
     "ember": ["Ember", "dark", "#100e0c", "#191613", "#231f1b", "#322c26", "#262220", "#f5f1ec", "#c9c2ba", "#8f877e", "#fd761b", "#1a0d03", "#ff5c7a"],
     "solarized-light": ["Solarized Light", "light", "#fdf6e3", "#fffcf2", "#eee8d5", "#d9d2bd", "#ece6d2", "#073642", "#4f646b", "#748486", "#2075b8", "#fff", "#dc322f"],
     "github-light": ["GitHub Light", "light", "#f6f8fa", "#ffffff", "#eff2f5", "#d0d7de", "#eaeef2", "#1f2328", "#59636e", "#848d97", "#0969da", "#fff", "#cf222e"],
@@ -752,7 +783,11 @@ window.pageSettings = (() => {
   <button type="button" role="tab" id="tab-explorer" data-tab="explorer" aria-controls="explorer-panel" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Explorer</button>
   <button type="button" role="tab" id="tab-data" data-tab="data" aria-controls="data-panel" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Data</button>
   <button type="button" role="tab" id="tab-card" data-tab="card" aria-controls="card-panel" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h7M7 17h4"/></svg>Percentile card</button>
+  <button type="button" role="tab" id="tab-leaderboard" data-tab="leaderboard" aria-controls="leaderboard-panel" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20v-6h6v6M9 20V6h6v14M15 20v-9h6v9M2 20h20"/></svg>Leaderboard</button>
+  <button type="button" role="tab" id="tab-stability" data-tab="stability" aria-controls="stability-panel" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg>Stat stability</button>
 </div>
+<!-- The stability dashboard's whole page, as one JSON string (the builder puts it here). -->
+<script type="application/json" id="stability-page">__STABILITY_PAGE__</script>
 <div id="explorer-panel" role="tabpanel" aria-labelledby="tab-explorer">
 <main class="layout">
   <aside class="rail" aria-label="Chart settings">
@@ -929,16 +964,37 @@ window.pageSettings = (() => {
     </details>
   </div>
 </div>
+<section id="stability-panel" role="tabpanel" aria-labelledby="tab-stability" hidden></section>
+<section id="leaderboard-panel" role="tabpanel" aria-labelledby="tab-leaderboard" hidden>
+  <div class="card">
+    <h2>Leaderboard</h2>
+    <div class="pc-controls" id="lb-controls">
+      <label class="field role">Card<select id="lb-role"></select></label>
+      <label class="field role" id="lb-group-field">Statistics<select id="lb-group"></select></label>
+      <label class="field grow">Statistic<select id="lb-stat"></select></label>
+      <label class="field season">Season<select id="lb-season"></select></label>
+      <label class="field season">Rows<select id="lb-limit"><option value="0" selected>All</option><option>5</option><option>10</option><option>25</option><option>50</option><option>100</option></select></label>
+      <label class="lb-check" id="lb-qualified-field"><input type="checkbox" id="lb-qualified"> Qualified only</label>
+    </div>
+    <div class="status" id="lb-status" role="status">Loading the leaderboard…</div>
+    <div id="lb-body"></div>
+  </div>
+</section>
 <div id="card-panel" role="tabpanel" aria-labelledby="tab-card" hidden>
   <div class="stage">
     <div class="card" id="player-card" hidden>
-      <h2>Player percentile card</h2>
+      <h2>Percentile card</h2>
       <div class="pc-controls">
-        <label class="field role">Position<select id="pc-role"></select></label>
-        <label class="field grow">Player<input type="search" id="pc-player" list="pc-players" placeholder="Type a name" autocomplete="off"></label>
+        <label class="field role">Card<select id="pc-role"></select></label>
+        <label class="field role" id="pc-group-field">Statistics<select id="pc-group"></select></label>
+        <label class="field grow">Player or team<input type="search" id="pc-player" list="pc-players" placeholder="Type a name" autocomplete="off"></label>
         <label class="field season">Season<select id="pc-season"></select></label>
       </div>
       <datalist id="pc-players"></datalist>
+      <details class="pc-picker" id="pc-picker" hidden>
+        <summary id="pc-picker-summary">Choose statistics</summary>
+        <div id="pc-picker-body"></div>
+      </details>
       <div class="pp-head" id="pp-head"></div>
       <div class="pc" id="pc-body"></div>
       <div class="status" id="pc-status" role="status">Loading the cards…</div>
@@ -988,6 +1044,7 @@ const $ = id => document.getElementById(id);
   $("facts").innerHTML =
     `<div class="times">` +
     (DATA.games_through ? `<span id="games-through">Games through ${esc(DATA.games_through)}</span>` : "") +
+    `<span id="last-refreshed">Last refreshed ${esc(refreshedText(DATA.built))}</span>` +
     // the daily job writes last_checked into the hosted page only (publish_hosted --checked)
     (DATA.last_checked ? `<span id="last-checked">Last checked ${esc(DATA.last_checked)}</span>` : "") +
     `</div>` +
@@ -999,6 +1056,12 @@ const $ = id => document.getElementById(id);
   $("left-out").innerHTML = `<summary>${out.length} tables are not in the snapshot</summary><ul>` +
     out.map(t => `<li><code>${esc(t.table)}</code> · ${t.rows.toLocaleString()} rows. ${esc(t.reason)}</li>`).join("") + "</ul>";
 })();
+
+/** When the snapshot was exported, in Eastern time: "12/16/2026 1:35 PM EST". */
+function refreshedText(built) {
+  return new Date(built).toLocaleString("en-US", { timeZone: "America/New_York", month: "2-digit", day: "2-digit", year: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short" }).replace(",", "");
+}
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -6311,7 +6374,11 @@ const ASK_NOTES = {
     "Exclude two-point tries with two_point_attempt = 0. Season type is REG or POST.",
   "gold.player_season": "holds one row per (season, player_id) of regular-season totals and rates; role is QB, RB, WR or TE.",
   "gold.player_season_card": "holds one row per (season, player_id, stat). Filter on stat; value is the number and percentile is 1-100, " +
-    "100 best. When ranking players keep only rows where qualified is true.",
+    "100 best. When ranking players keep only rows where qualified is true. PFF stats have stat names starting pff_.",
+  "gold.team_season_card": "holds one row per (season, team, stat) with value and percentile among that season's teams, 100 best.",
+  "gold.player_stat_card": "holds one row per (season, player_id, stat_group, stat) for every statistic beyond the main card, " +
+    "defenders, kickers and punters included; role is QB, RB, WR, TE, DL, LB, DB, K or P. stat_group 'box' is the box score (def_sacks, fg_made). " +
+    "Always filter role, stat_group and stat; gold.stat_catalogue lists them with labels.",
   "silver.games": "holds one row per game. home_win is NULL for ties and unplayed games. is_playoffs marks postseason games.",
 };
 // words in a question -> tables worth showing the model
@@ -6332,6 +6399,10 @@ const ASK_ABOUT = {
   "silver.players": "player ids, names, positions, birth dates, draft",
   "gold.player_season": "one row per player per season: totals and rates",
   "gold.player_season_card": "one row per player, season and stat with percentiles",
+  "gold.team_season_card": "one row per team, season and stat with percentiles",
+  "gold.player_stat_card": "every other player statistic (defense, kicking, punting, PFF splits), one row each with percentiles",
+  "gold.team_stat_card": "every other team statistic, one row each with percentiles",
+  "gold.stat_catalogue": "the statistics of the two stat card tables: role, group, label, direction",
   "gold.team_season": "one row per team per season: record, points, EPA per play",
 };
 const ASK_STAT_WORDS = /\b(epa|cpoe|targets?|yards?|touchdowns?|receptions?|carries|interceptions?|percentiles?)\b/i;
@@ -7827,9 +7898,60 @@ startBoard();
 startStructure();
 startLibrary();
 startCompare();
+// ---- Stat stability: the stability dashboard's own page in a frame, so its scripts and styles stay apart from this page's.
+const stabilityPage = JSON.parse($("stability-page").textContent);
+function buildStability(host) {
+  const frame = document.createElement("iframe");
+  frame.className = "stability-frame";
+  frame.title = "Stat stability";
+  frame.scrolling = "no";
+  /** Make the frame as tall as the stability page, so the page scrolls and the frame does not. */
+  function fit() {
+    const doc = frame.contentDocument, page = doc?.querySelector(".page");
+    if (!page || host.hidden) return;
+    const below = parseFloat(doc.defaultView.getComputedStyle(doc.body).marginBottom) || 0;
+    frame.style.height = `${Math.ceil(page.offsetTop + page.offsetHeight + below)}px`;
+  }
+  /** Give the frame this page's colors, whichever theme is chosen: copy the computed tokens, then say light or dark. */
+  function syncTheme() {
+    const root = frame.contentDocument?.documentElement;
+    if (!root) return;
+    const names = ["--bg", "--surface", "--wash", "--rule", "--grid", "--ink", "--ink-2", "--muted", "--accent", "--ref",
+      ...Array.from({ length: 8 }, (_, i) => `--s${i + 1}`)];
+    for (const name of names) root.style.setProperty(name, token(name));
+    const heading = name => getComputedStyle(document.querySelector(name)).color;
+    root.style.setProperty("--heading-1", heading("h1"));
+    root.style.setProperty("--heading-2", heading("h2"));
+    root.style.setProperty("color-scheme", getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "dark" : "light");
+    root.setAttribute("data-theme", getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "dark" : "light");
+    root.toggleAttribute("data-parchment", (document.documentElement.getAttribute("data-theme") ?? "").startsWith("parchment"));
+  }
+  frame.addEventListener("load", () => {
+    const page = frame.contentDocument.querySelector(".page");
+    Object.assign(page.style, { maxWidth: "none", paddingInline: "0" });   // as wide as the other tabs
+    frame.contentDocument.body.style.margin = "0";
+    const look = frame.contentDocument.createElement("style");
+    look.textContent = `:root[data-parchment] :is(h1, h2, h3) { font-family: "Times New Roman", Times, serif; font-weight: 700; }
+      :root[data-parchment] h1 { color: var(--heading-1); }
+      :root[data-parchment] :is(h2) { color: var(--heading-2); }
+      :root[data-parchment] h3 { color: var(--heading-1); }
+      :root[data-parchment] :is(.eyebrow, .field > label, .field > span.lab, th button) { font-family: var(--body); font-size: 13px; letter-spacing: 0; text-transform: none; }`;
+    frame.contentDocument.head.append(look);
+    new frame.contentWindow.ResizeObserver(fit).observe(page);
+    syncTheme(); fit();
+  });
+  new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  frame.srcdoc = stabilityPage;
+  host.append(frame);
+  return { show: fit };
+}
+if (stabilityPage) tabs.register("stability", buildStability);
+else { $("tab-stability").remove(); $("stability-panel").remove(); }
 tabs.register("data", () => ({}));
-if (CARD_TABLES.every(t => TABLES.has(t))) tabs.register("card", () => { startCard(); return {}; });
-else $("tab-card").remove();
+if (CARD_TABLES.every(t => TABLES.has(t))) {
+  tabs.register("card", () => { startCard(); return {}; });
+  tabs.register("leaderboard", () => { startLeaderboard(); return {}; });
+} else for (const id of ["tab-card", "tab-leaderboard", "leaderboard-panel"]) $(id).remove();
 startGames();
 startEditors();
 tabs.start();   // last, so a lab that opens at load finds every function and constant below the tab code defined

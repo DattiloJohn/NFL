@@ -1,0 +1,156 @@
+"""The card's and leaderboard's queries: built by the page script, run here by DuckDB on small cards."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pytest
+
+from dashboards.build_nfl_analysis_dashboard import CARD_SCRIPT
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+@pytest.fixture
+def cards() -> Iterator[duckdb.DuckDBPyConnection]:
+    with duckdb.connect() as connection:
+        connection.execute("CREATE SCHEMA gold")
+        connection.execute(
+            "CREATE TABLE gold.card_statistics AS SELECT * FROM (VALUES ('QB', 'yards', 'higher'), "
+            "('QB', 'interception_rate', 'lower'), ('QB', 'shotgun_rate', 'neutral'), "
+            "('TEAM', 'points', 'higher')) t(role, stat, direction)"
+        )
+        connection.execute(
+            "CREATE TABLE gold.player_season_card (season INT, player_id VARCHAR, player_name VARCHAR, "
+            "team VARCHAR, role VARCHAR, games INT, qualified BOOLEAN, stat VARCHAR, value DOUBLE, "
+            "percentile INT)"
+        )
+        connection.executemany(
+            "INSERT INTO gold.player_season_card VALUES (2024, ?, ?, 'KC', 'QB', 17, ?, ?, ?, 50)",
+            [
+                (player, player.upper(), qualified, stat, value)
+                for player, qualified, values in [
+                    ("a", True, (100.0, 3.0, 70.0)),
+                    ("b", True, (300.0, 1.0, 90.0)),
+                    ("c", True, (300.0, 2.0, None)),
+                    ("backup", False, (900.0, 0.0, 99.0)),
+                ]
+                for stat, value in zip(
+                    ("yards", "interception_rate", "shotgun_rate"), values, strict=True
+                )
+            ],
+        )
+        connection.execute(
+            "CREATE TABLE gold.team_season_card AS SELECT 2024 AS season, team, team AS team_name, "
+            "10 AS wins, 7 AS losses, 0 AS ties, 'points' AS stat, value, 50 AS percentile "
+            "FROM (VALUES ('KC', 400.0), ('BUF', 500.0)) t(team, value)"
+        )
+        yield connection
+
+
+def page_sql(function: str, tmp_path: Path, choice: dict[str, Any]) -> str:
+    """The SQL one of the page script's query builders returns for a choice."""
+    source = CARD_SCRIPT.read_text(encoding="utf-8")
+    start = source.index(f"function {function}(")
+    body = source[start : source.index("\n}", start) + 2]
+    script = tmp_path / "query.mjs"
+    script.write_text(
+        f"{body}\nprocess.stdout.write({function}({json.dumps(choice)}));", encoding="utf-8"
+    )
+    return subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout
+
+
+def leader_rows(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path, **choice: Any
+) -> list[tuple[Any, ...]]:
+    """``(stat, id, place, level)`` of the rows the page's query returns for one choice, in order."""
+    options = {"role": "QB", "season": 2024, "stat": "", "qualified": True, "limit": 5, **choice}
+    sql = page_sql("leaderSql", tmp_path, options)
+    return connection.execute(
+        f"SELECT stat, id, place, level FROM ({sql}) ORDER BY stat, line"
+    ).fetchall()
+
+
+def add_stat_cards(connection: duckdb.DuckDBPyConnection) -> None:
+    """A defender group and a second group of the same role, in the long tables."""
+    connection.execute(
+        "CREATE TABLE gold.stat_catalogue AS SELECT *, 'Defense' AS section, 'int' AS number_format, "
+        "'PFF (pff.com)' AS source "
+        "FROM (VALUES ('DL', 'box', 'sacks', 'Sacks', 'higher', 1), "
+        "('DL', 'box', 'missed', 'Missed tackles', 'lower', 2), "
+        "('DL', 'pff_summary', 'pff_d__grade', 'Grade', 'higher', 3)) "
+        "t(role, stat_group, stat, label, direction, sort_order)"
+    )
+    connection.execute(
+        "CREATE TABLE gold.player_stat_card AS SELECT 2024 AS season, player AS player_id, "
+        "player AS player_name, 'KC' AS team, 'DL' AS role, 17 AS games, true AS qualified, "
+        "stat_group, stat, value, 50 AS percentile FROM (VALUES "
+        "('a', 'box', 'sacks', 4.0), ('b', 'box', 'sacks', 9.0), ('a', 'box', 'missed', 1.0), "
+        "('b', 'box', 'missed', 6.0), ('a', 'pff_summary', 'pff_d__grade', 80.0)) "
+        "t(player, stat_group, stat, value)"
+    )
+
+
+def test_long_table_groups_rank_their_own_statistics(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    add_stat_cards(cards)
+    rows = leader_rows(cards, tmp_path, role="DL", group="box")
+    assert [row[:3] for row in rows] == [
+        ("missed", "a", 1),
+        ("missed", "b", 2),
+        ("sacks", "b", 1),
+        ("sacks", "a", 2),
+    ]
+    assert [row[:2] for row in leader_rows(cards, tmp_path, role="DL", group="pff_summary")] == [
+        ("pff_d__grade", "a")
+    ]
+
+
+def test_a_long_card_lists_what_the_player_holds_in_the_group(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    add_stat_cards(cards)
+    choice = {"role": "DL", "group": "box", "season": 2024, "player": "b"}
+    sql = page_sql("cardSql", tmp_path, choice)
+    assert cards.execute(f"SELECT stat, value FROM ({sql}) ORDER BY sort_order").fetchall() == [
+        ("sacks", 9.0),
+        ("missed", 6.0),
+    ]
+
+
+def test_the_best_value_comes_first_whichever_way_is_better(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    rows = leader_rows(cards, tmp_path)
+    assert [row[1:3] for row in rows if row[0] == "interception_rate"] == [
+        ("b", 1),
+        ("c", 2),
+        ("a", 3),
+    ]
+    assert [row[1:] for row in rows if row[0] == "yards"] == [("b", 1, 2), ("c", 1, 2), ("a", 3, 1)]
+    # a neutral statistic reads highest first, and a missing value is left out rather than ranked
+    assert [row[1] for row in rows if row[0] == "shotgun_rate"] == ["b", "a"]
+
+
+def test_unqualified_players_join_only_when_asked_and_the_limit_holds(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    rows = leader_rows(cards, tmp_path, stat="yards", qualified=False, limit=2)
+    assert [row[1:3] for row in rows] == [("backup", 1), ("b", 2)]
+
+
+def test_no_limit_lists_every_row(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
+    rows = leader_rows(cards, tmp_path, stat="yards", qualified=False, limit=0)
+    assert [row[1] for row in rows] == ["backup", "b", "c", "a"]
+
+
+def test_all_seasons_and_teams(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
+    assert len(leader_rows(cards, tmp_path, season=0, stat="yards")) == 3
+    assert [row[1] for row in leader_rows(cards, tmp_path, role="TEAM")] == ["BUF", "KC"]
