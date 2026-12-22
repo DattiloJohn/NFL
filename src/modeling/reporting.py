@@ -84,7 +84,7 @@ def plot_reliability(table: pd.DataFrame) -> Figure:
 
 
 def plot_weights(weights: pd.Series[float]) -> Figure:
-    """The logistic model's standardised coefficients."""
+    """How far each input moves the home team's log-odds."""
     figure, axes = _axes("Change in home log-odds per standard deviation", height=6)
     axes.barh(weights.index, weights.to_numpy())
     axes.invert_yaxis()

@@ -26,9 +26,15 @@ from scipy.optimize import minimize_scalar
 
 from dashboards.page_builder import DASHBOARD_DIRECTORY, DATA_PLACEHOLDER, embedded_json
 from src.core.config import get_logger
-from src.features.game_features import load_features
 from src.modeling.backtest import add_prices, load_lines
-from src.modeling.win_model import ADOPTED_MODEL, CONFIRMATION_SEASONS, Candidate, candidate
+from src.modeling.win_model import (
+    ADOPTED_MODEL,
+    CONFIRMATION_SEASONS,
+    PREVIOUS_MODEL,
+    Candidate,
+    candidate,
+    load_model_frame,
+)
 from src.warehouse.database import connect
 
 logger = get_logger(__name__)
@@ -62,8 +68,12 @@ class ModelSpec(BaseModel):
 
 MODELS: Final[tuple[ModelSpec, ...]] = (
     ModelSpec(key="adopted", name="Adopted model", candidate=ADOPTED_MODEL,
-              about="Logistic regression on all 19 inputs, C=0.01. The lowest Brier score on "
-                    "2006-2015 of the registered candidates."),
+              about="Average of LDA, a margin elastic net and a small neural net on all 19 "
+                    "inputs with re-tuned smoothing. Picked on 2006-2015 from 2,556 "
+                    "configurations."),
+    ModelSpec(key="previous", name="Previous model", candidate=PREVIOUS_MODEL,
+              about="Logistic regression on all 19 inputs, C=0.01: adopted until the wider "
+                    "search."),
     ModelSpec(key="margin", name="Margin ridge", candidate="all margin ridge",
               about="Ridge regression on the home margin from all 19 inputs, turned into a win "
                     "chance."),
@@ -220,7 +230,7 @@ def season_weights(
 def load_data() -> tuple[pd.DataFrame, pd.DataFrame]:
     """The feature frame, and the played games that have a closing moneyline."""
     with connect(read_only=True) as connection:
-        frame = load_features(connection)
+        frame = load_model_frame(connection)
         played = connection.execute(GAMES_SQL, [FIRST_SEASON]).df()
         lines = load_lines(connection)
     games = add_prices(played, lines).dropna(subset=["market_prob_home"])

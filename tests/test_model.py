@@ -10,9 +10,9 @@ import pytest
 from src.features.elo import ELO, elo_ratings
 from src.features.game_features import (
     FEATURE_DESCRIPTIONS,
+    FEATURES,
     GAMES_SQL,
     QB_GAME_SQL,
-    QB_PRIOR_EPA,
     TEAM_GAME_SQL,
     apply_starters,
     build_features,
@@ -117,8 +117,8 @@ def test_quarterback_rating_uses_earlier_dates_only() -> None:
         {"game_date": pd.to_datetime(["2001-09-09", "2001-09-16"]), "qb_id": ["a", "a"]}
     )
     rated = qb_ratings(starts, history)
-    assert rated["qb_rating"].iloc[0] == pytest.approx(QB_PRIOR_EPA)
-    assert rated["qb_rating"].iloc[1] > QB_PRIOR_EPA
+    assert rated["qb_rating"].iloc[0] == pytest.approx(FEATURES.qb_prior_epa)
+    assert rated["qb_rating"].iloc[1] > FEATURES.qb_prior_epa
 
 
 def test_starters_override_unplayed_games_only() -> None:
@@ -246,7 +246,7 @@ def test_a_new_starter_is_compared_with_earlier_starters_only() -> None:
     inputs = quarterback_inputs(games, history).set_index(["game_id", "team"])
     old = inputs["qb_rating"].to_dict()[("1", "AAA")]
     new_change = inputs["qb_change"].to_dict()[("2", "AAA")]
-    assert new_change == pytest.approx(QB_PRIOR_EPA - old)
+    assert new_change == pytest.approx(FEATURES.qb_prior_epa - old)
 
 
 def test_an_upcoming_game_without_a_starter_takes_the_latest_one() -> None:

@@ -5,8 +5,12 @@ The protocol is the Baseball and NBA models':
 1. Every candidate is listed in :data:`CANDIDATES` before any is scored.
 2. Each is scored walk-forward on :data:`SELECTION_SEASONS`: a test season is predicted by a model
    fit on earlier seasons only. The lowest Brier score is adopted (:data:`ADOPTED_MODEL`).
-3. The adopted model is confirmed on :data:`CONFIRMATION_SEASONS`, which informed no choice,
-   against Elo alone, game by game.
+3. The adopted model is confirmed on :data:`CONFIRMATION_SEASONS`, which picked no setting, against
+   Elo alone, game by game. A replacement must also pass the paired test there against the model
+   it replaces (:data:`PREVIOUS_MODEL`).
+
+:data:`TUNED_BLEND` came from the much wider search of :mod:`src.modeling.wide_search` and reads
+its own version of the inputs, so build the frame with :func:`load_model_frame`.
 
 Ties are neither trained on nor scored. Playoff games are both.
 
@@ -24,7 +28,7 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final, Literal, Self
 from zoneinfo import ZoneInfo
@@ -42,31 +46,31 @@ from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src.core.config import PROJECT_ROOT, get_logger
-from src.features.elo import tune_elo
-from src.features.game_features import FEATURE_DESCRIPTIONS, load_features
+from src.features.elo import EloSettings, tune_elo
+from src.features.game_features import FeatureSettings, build_features, load_tables
 from src.modeling.calibration_metrics import (
     SEED,
     PairedBrierComparison,
     paired_brier_difference,
     scores,
 )
+from src.modeling.trials import (
+    ALL_COLUMNS,
+    COMPACT,
+    ELO_ONLY,
+    FIRST_TRAINING_SEASON,
+    QUARTERBACK,
+    FittedTrial,
+    Trial,
+    blend,
+)
 from src.warehouse.database import connect
 
 logger = get_logger(__name__)
 
-FIRST_TRAINING_SEASON: Final[int] = 2001
-"""1999 and 2000 warm up Elo and team form."""
 SELECTION_SEASONS: Final[tuple[int, ...]] = tuple(range(2006, 2016))
 CONFIRMATION_SEASONS: Final[tuple[int, ...]] = tuple(range(2016, 2026))
 
-ELO_ONLY: Final[tuple[str, ...]] = ("elo_logit",)
-COMPACT: Final[tuple[str, ...]] = (
-    "elo_logit", "home_field", "off_epa_diff", "def_epa_diff", "point_margin_diff", "rest_diff",
-)  # fmt: skip
-QUARTERBACK: Final[tuple[str, ...]] = (
-    *COMPACT, "qb_rating_diff", "qb_change_diff", "qb_experience_diff",
-)  # fmt: skip
-ALL_COLUMNS: Final[tuple[str, ...]] = tuple(FEATURE_DESCRIPTIONS)
 INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "elo": ELO_ONLY,
     "home_field": ("home_field",),
@@ -80,7 +84,15 @@ INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "schedule": ("rest_diff", "division_game", "is_playoffs", "week"),
 }  # fmt: skip
 
-ModelKind = Literal["elo", "logistic", "margin_ridge", "lightgbm"]
+TUNED_FEATURES: Final[FeatureSettings] = FeatureSettings(
+    form_half_life=12.0, qb_half_life=24.0, qb_prior_dropbacks=100.0, qb_prior_epa=-0.15,
+    recent_qb_half_life=8.0,
+)  # fmt: skip
+TUNED_ELO: Final[EloSettings] = EloSettings(home_advantage=40.0)
+TUNED: Final[str] = "tuned_"
+"""Prefix of the inputs rebuilt with the blend's own smoothing and Elo settings."""
+
+ModelKind = Literal["elo", "logistic", "margin_ridge", "lightgbm", "blend"]
 Probabilities = NDArray[np.float64]
 
 
@@ -107,6 +119,29 @@ class MarginModel:
         return probabilities
 
 
+def tuned_view(rows: pd.DataFrame) -> pd.DataFrame:
+    """``rows`` with each input replaced by its tuned version, under the usual name."""
+    names = {f"{TUNED}{column}": column for column in ALL_COLUMNS}
+    return rows.drop(columns=list(ALL_COLUMNS)).rename(columns=names)
+
+
+class BlendModel:
+    """Trials fit separately on the tuned inputs, their log-odds averaged."""
+
+    def __init__(self, trials: Sequence[Trial], training: pd.DataFrame) -> None:
+        """Fit every trial on ``training``, to predict the season after it."""
+        view = tuned_view(training)
+        before_season = int(view["season"].max()) + 1
+        self.members = [FittedTrial(trial, view, before_season) for trial in trials]
+
+    def predict_proba(self, games: pd.DataFrame) -> Probabilities:
+        """Two columns: away-win and home-win probability."""
+        view = tuned_view(games)
+        home = blend([member.predict(view) for member in self.members])
+        probabilities: Probabilities = np.column_stack([1 - home, home])
+        return probabilities
+
+
 class Candidate(BaseModel):
     """One registered model: its inputs and how it is fit."""
 
@@ -117,6 +152,8 @@ class Candidate(BaseModel):
     columns: tuple[str, ...] = ()
     inverse_regularization: float = 1.0
     ridge_alpha: float = 10.0
+    members: tuple[Trial, ...] = ()
+    """The trials a blend averages."""
     window_seasons: int | None = None
     """Train on this many latest seasons only (``None``: every earlier season)."""
 
@@ -134,6 +171,8 @@ class Candidate(BaseModel):
         Raises:
             ValueError: For Elo alone, which is not fit.
         """
+        if self.kind == "blend":
+            return BlendModel(self.members, training)
         features = training[list(self.columns)]
         labels = training["home_win"].astype(int)
         if self.kind == "logistic":
@@ -158,7 +197,8 @@ class Candidate(BaseModel):
         if self.kind == "elo":
             elo: Probabilities = games["elo_prob_home"].to_numpy(dtype=float)
             return elo
-        home: Probabilities = model.predict_proba(games[list(self.columns)])[:, 1]
+        inputs = games if self.kind == "blend" else games[list(self.columns)]
+        home: Probabilities = model.predict_proba(inputs)[:, 1]
         return home
 
 
@@ -167,6 +207,25 @@ def _logistic(name: str, columns: tuple[str, ...], c: float, **options: Any) -> 
         name=name, kind="logistic", columns=columns, inverse_regularization=c, **options
     )
 
+
+def _member(family: str, season_half_life: float | None = None, **params: Any) -> Trial:
+    return Trial(
+        family=family, params=params, season_half_life=season_half_life,
+        features=TUNED_FEATURES, elo=TUNED_ELO,
+    )  # fmt: skip
+
+
+TUNED_BLEND: Final[Candidate] = Candidate(
+    name="tuned blend",
+    kind="blend",
+    columns=ALL_COLUMNS,
+    members=(
+        _member("LDA", shrinkage=0.1),
+        _member("margin elastic net", season_half_life=4.0, alpha=0.0796, l1_ratio=1.0),
+        _member("neural net", hidden_layer_sizes=(8,), alpha=2.6, learning_rate_init=0.001),
+    ),
+)
+"""The finalist of ``python -m src.modeling.wide_search``."""
 
 CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(name="elo", kind="elo"),
@@ -180,10 +239,24 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(name="qb margin ridge", kind="margin_ridge", columns=QUARTERBACK),
     Candidate(name="all margin ridge", kind="margin_ridge", columns=ALL_COLUMNS),
     Candidate(name="lightgbm all", kind="lightgbm", columns=ALL_COLUMNS),
+    TUNED_BLEND,
 )
 
-ADOPTED_MODEL: Final[str] = "all C=0.01"
-"""The lowest selection-season Brier among :data:`CANDIDATES` (``--choose``)."""
+PREVIOUS_MODEL: Final[str] = "all C=0.01"
+"""Adopted until the wide search: the lowest selection Brier of the first candidates."""
+ADOPTED_MODEL: Final[str] = TUNED_BLEND.name
+"""The wide search's choice on the selection seasons; it met the adoption rule against
+:data:`PREVIOUS_MODEL` on the confirmation seasons."""
+
+
+def load_model_frame(
+    connection: duckdb.DuckDBPyConnection, starters: Mapping[str, str] | None = None
+) -> pd.DataFrame:
+    """The inputs every candidate reads: the standard ones and, prefixed, the tuned ones."""
+    tables = load_tables(connection, starters)
+    frame = build_features(*tables)
+    tuned = build_features(*tables, elo=TUNED_ELO, settings=TUNED_FEATURES)
+    return pd.concat([frame, tuned[list(ALL_COLUMNS)].add_prefix(TUNED)], axis=1)
 
 
 def candidate(name: str) -> Candidate:
@@ -262,8 +335,8 @@ def choose(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("brier").reset_index(drop=True)
 
 
-def group_ablation(frame: pd.DataFrame, inverse_regularization: float = 0.01) -> pd.DataFrame:
-    """The all-columns logistic with each input group left out, on both season sets.
+def group_ablation(frame: pd.DataFrame, model: Candidate) -> pd.DataFrame:
+    """``model`` with each input group blanked (all zero), on both season sets.
 
     A positive ``change_*`` means the error rises without the group: it helps. Choices are read
     off the selection seasons; the confirmation seasons only check them.
@@ -271,11 +344,11 @@ def group_ablation(frame: pd.DataFrame, inverse_regularization: float = 0.01) ->
     removed: dict[str, tuple[str, ...]] = {"nothing": ()} | INPUT_GROUPS
     rows = []
     for name, group in removed.items():
-        columns = tuple(column for column in ALL_COLUMNS if column not in group)
-        model = _logistic(f"without {name}", columns, inverse_regularization)
-        row: dict[str, object] = {"without": name, "inputs": len(columns)}
+        present = [c for c in (*group, *(TUNED + column for column in group)) if c in frame]
+        blanked = frame.assign(**dict.fromkeys(present, 0.0))
+        row: dict[str, object] = {"without": name}
         for label, seasons in (("sel", SELECTION_SEASONS), ("conf", CONFIRMATION_SEASONS)):
-            predictions = walk_forward(frame, model, seasons)
+            predictions = walk_forward(blanked, model, seasons)
             row[f"{label}_brier"] = scores(predictions["home_win"], predictions["probability"])[
                 "brier"
             ]
@@ -292,10 +365,26 @@ def fit_on_every_game(frame: pd.DataFrame, model: Candidate) -> Any:
     return model.fit(model.training_rows(frame, int(frame["season"].max()) + 1))
 
 
-def model_weights(fitted: Pipeline, columns: Sequence[str]) -> pd.Series[float]:
-    """Logistic coefficients per standard deviation of each input, largest first."""
-    weights = pd.Series(fitted[-1].coef_[0], index=list(columns), name="coefficient")
-    ordered: pd.Series[float] = weights.sort_values(key=abs, ascending=False)
+def input_effects(frame: pd.DataFrame, model: Candidate) -> pd.Series[float]:
+    """How far the home team's log-odds move when an input rises by one standard deviation.
+
+    Averaged over every decided game, so it reads any model, not only a linear one.
+    """
+    games = frame[frame["home_win"].notna() & (frame["season"] >= FIRST_TRAINING_SEASON)]
+    fitted = fit_on_every_game(frame, model)
+
+    def log_odds(rows: pd.DataFrame) -> Probabilities:
+        chance = model.probabilities(fitted, rows)
+        odds: Probabilities = np.log(chance / (1 - chance))
+        return odds
+
+    base = log_odds(games)
+    prefix = TUNED if model.kind == "blend" else ""
+    effects = {}
+    for column in model.columns:
+        raised = games[prefix + column] + games[prefix + column].std()
+        effects[column] = float(np.mean(log_odds(games.assign(**{prefix + column: raised})) - base))
+    ordered = pd.Series(effects, name="log_odds_per_sd").sort_values(key=abs, ascending=False)
     return ordered
 
 
@@ -421,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         action.add_argument(flag, action="store_true")
     arguments = parser.parse_args(argv)
     with connect(read_only=True) as connection:
-        frame = load_features(connection)
+        frame = load_model_frame(connection)
     if arguments.tune_elo:
         table = tune_elo(frame, range(FIRST_TRAINING_SEASON, SELECTION_SEASONS[-1] + 1)).head(10)
     elif arguments.choose:

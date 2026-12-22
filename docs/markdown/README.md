@@ -82,13 +82,13 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names) |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game |
-| `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs |
-| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `model_search.py`: model families; `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
+| `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`: inputs under test, not in the model |
+| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `model_search.py`: the notebook's family comparison; `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
 | `src/notebooks/` | `NFLModel.ipynb`: the home-win model |
 | `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
 | `config/` | LaunchAgents: the daily update and the weekly stability refresh |
 | `tests/` | Synthetic fixtures, no network |
-| `data/` | `warehouse.duckdb` and `raw/` (not in git) |
+| `data/` | `warehouse.duckdb`, `raw/` and `model_search/` (not in git) |
 
 ## 3. Sources and availability
 
@@ -465,7 +465,8 @@ the differences listed in §6 are allowed), and eleven well-known season totals 
 
 `src/notebooks/NFLModel.ipynb` predicts the home team's chance of winning. It has the MLB and NBA
 notebooks' structure: data and features, candidates chosen walk-forward by Brier score, a
-confirmation against Elo, calibration, input ablation, weights, model families with ROC curves, a
+confirmation on later seasons, calibration, input ablation, input effects, model families with
+ROC curves, a
 moneyline backtest and upcoming games. Kernel **Python 3.12 (NFL)** (the framework Python), made
 with:
 
@@ -480,6 +481,9 @@ python3 -m src.modeling.win_model --predict    # upcoming games
 python3 -m src.modeling.win_model --choose     # score every candidate on 2006-2015
 python3 -m src.modeling.win_model --confirm    # adopted model against Elo on 2016-2025
 python3 -m src.modeling.win_model --tune-elo   # Elo grid on 2001-2015
+python3 -m src.modeling.wide_search --search   # the wide search on 2006-2015 (some minutes)
+python3 -m src.modeling.wide_search --confirm  # its finalist against the previous model
+python3 -m src.modeling.input_test --screen    # candidate new inputs (below), about 2 minutes
 ```
 
 **Inputs** are built in memory from `silver` each run (read-only, about a second), so there is no
@@ -497,7 +501,10 @@ quarterback). Those named `*_diff` are home minus away; `FEATURE_DESCRIPTIONS` i
 | `rest_diff` | Days since the team's last game that season (7 for its first), from game dates: the source's rest figure differs from them in 42 team-games | `silver.games` |
 | `division_game`, `is_playoffs`, `week` | Schedule | `silver.games` |
 
-The form half-lives and the quarterback prior were set by hand and never tuned.
+**Two versions of the inputs.** The table gives the original settings, set by hand, which every
+candidate but the blend reads and which define `elo_prob_home`. The adopted model reads the same
+inputs rebuilt (prefixed `tuned_`, `win_model.load_model_frame`): form half-life 12, quarterback
+half-life 24 with a prior of -0.15 on 100 dropbacks, recent-starter half-life 8, Elo home advantage 40.
 
 **Starters.** A played game uses whoever took the team's first dropback among quarterbacks and the
 listed starter (who may since have changed position). The listed name is sometimes stale, or the
@@ -506,24 +513,68 @@ schedule's projection, which can be stale or wrong (a later week with none takes
 `check_qb` flags a change from the team's last starter, and the notebook's `STARTERS` parameter
 corrects one, by the player's full name (`Michael Penix Jr.`).
 
-**Protocol.** 1999-2000 warm up, training from 2001. Elo parameters were chosen on 2001-2015 and the
-model on 2006-2015 (a finer `C` grid was added after a first pass put the best at its edge);
-2016-2025 confirms and informed no choice. Two data corrections (starters, rest) came after it had
-been seen: neither changes the chosen model, and together they made its 2016-2025 score slightly
-worse. Ties
-are dropped. Closing lines are the benchmark and never an input.
+**Adopted model: `tuned blend`.** The log-odds of three models on all 19 tuned inputs, averaged:
+a shrinkage LDA (0.1), an elastic net on the home margin (`alpha` 0.0796, `l1_ratio` 1, a season 4
+years older counting half; turned into a chance by the normal curve) and a neural net with 8 hidden
+units. It replaced `all C=0.01`, a logistic regression on the original inputs.
 
-**Result** (2016-2025, 2,750 games with a moneyline). Brier: closing market 0.2106, the adopted
-model (`all C=0.01`, logistic on 19 inputs) 0.2180, Elo 0.2223. The model beats Elo (paired 95%
-interval below zero, all 10 seasons) and **does not beat the market**. Betting it at the closing
-moneyline loses at every edge threshold but the highest, which breaks even on about 100 bets
-(±13% ROI); choosing the threshold on the season before returns -7% (±4.5%). The quarterback inputs
-matter most; boosted trees and other families do no better than the logistic. 2026 so far is better
-than the market, on too few games to mean anything.
+**Protocol.** 1999-2000 warm up, training from 2001. Every setting was chosen on 2006-2015 (the
+first Elo grid on 2001-2015). `wide_search` scored 2,556 configurations there: 6 logistic
+regressions on each of 251 feature and Elo settings, then 1,050 models of 22 families on the best
+settings. Blends of the best families (50) came on top.
+The one with the lowest Brier was tested once on 2016-2025 against `all C=0.01` and met the adoption
+rule. Ties are dropped. Closing lines are the benchmark and never an input. Trials and the finalist
+are saved in `data/model_search/`.
 
-**Calibration.** On 2016-2025 the model leans to the home side (calibration intercept -0.11; some
-middle bins sit about two standard errors low), as home-field advantage fell after 2018. It has not
-been tuned on those seasons to correct this.
+How far to trust the gain:
+
+- Picking the same way from earlier seasons only, for each of 2009-2015, averaged 0.0001 Brier
+  **worse** than `all C=0.01` (better in 3 of 7 seasons). The search can find luck.
+- 2016-2025 had been looked at before, so it was not a fresh test. Weighting recent seasons more,
+  which one member does, was an idea that came from seeing the home lean there.
+- Two earlier data corrections (starters, rest) also came after 2016-2025 had been seen.
+
+**Result** (2016-2025). On the 2,750 games with a moneyline, Brier: closing market 0.2106,
+`tuned blend` 0.2172, `all C=0.01` 0.2180, Elo 0.2223. On all 2,751 decided games, new against old:
+
+| | Brier | Log loss | ROC AUC | Accuracy | ECE |
+|---|---|---|---|---|---|
+| `tuned blend` | 0.2172 | 0.6232 | 0.7041 | 65.4% | 0.023 |
+| `all C=0.01` | 0.2180 | 0.6247 | 0.7020 | 65.0% | 0.026 |
+
+The paired difference is -0.0008 (95% interval -0.0014 to -0.0001), better in 7 of 10 seasons. The
+model beats Elo in all 10 and **does not beat the market**. Betting it at the closing moneyline loses
+at every edge threshold; choosing the threshold on the season before returns -7% (±4.7%). The
+quarterback inputs matter most; boosted trees and forests do worse than the near-linear models.
+2026 so far is better than the market, on too few games to mean anything.
+
+**Calibration.** On 2016-2025 it still leans to the home side (calibration intercept -0.09, against
+-0.11 before), as home-field advantage fell after 2018.
+
+**Inputs tried and not adopted** (`src/features/extra_inputs.py`, screened by
+`src/modeling/input_test.py`; home minus away):
+
+| Sets | Definition | Source and limits |
+|---|---|---|
+| Starters newly ruled out: total; offence and defence; four position groups | Non-quarterbacks with `depth_rank` 1 on the chart of the team's previous game of the season, Out or Doubtful for this one and not for that one. NULL in week 1 and without a report | `silver.injuries` (2009 on), `silver.depth_charts`. 2009 and 2025-2026 reports carry no timestamp, so their timing is assumed. From 2025 charts are dated snapshots and three receivers count as starters |
+| Opponent-adjusted form: EPA per play; point margin; both | Each earlier game's EPA corrected by how far the opponent's form then was from the league average, and its margin by the opponent's average margin; then the usual form average (half-life 12) | `silver.plays`, `silver.games` |
+
+The rules were fixed first: the blend's settings unchanged, seasons up to 2015 only (injury counts
+2011-2015), and a set passes only if both the blend and its LDA member gain more than with any of 20
+copies shuffled within season. **None passed**, so 2016-2025 was not opened and the model is
+unchanged. The blend scored worse with every set added; two margin sets passed with LDA alone.
+
+This does not show the inputs are worthless. Injury data starts in 2009, only 2011-2015 was scored
+for it, and shuffled copies gained up to 0.0004 Brier by chance, so a real gain smaller than that
+would be missed.
+
+The closing line does react to these inputs (`input_test --market-gap`, 2009-2015): its log-odds
+minus the blend's correlate -0.11 with newly missing starters and -0.13 with opponent-adjusted
+defence. The same inputs correlate only -0.02 with the blend's errors, too little to fit from the
+results of about 1,800 games.
+
+Leave `bronze.nfl_weekly_rosters` status `RES` out of any such input before 2016: 16-29% of those
+players recorded statistics the same week, so it was written after the game.
 
 **Not used:** injuries, snap counts, weather forecasts and PFF data.
 
@@ -542,7 +593,7 @@ python3 -m src.odds.odds_api_pull              # spends credits
 ## 12. Betting page
 
 `dashboards/build_betting_dashboard.py` writes `dashboards/betting_dashboard.html` (gitignored),
-the NFL counterpart of the NBA betting dashboard, from `betting_dashboard_template.html`: six
+the NFL counterpart of the NBA betting dashboard, from `betting_dashboard_template.html`: seven
 models' walk-forward home-win chances (§10) bet against the closing moneyline
 (`silver.game_lines`, from 2006; 136 played games have none). Tied games are a push. The page
 picks the bets in the browser; `place_bets` is the same rule in Python. It has no sportsbook or

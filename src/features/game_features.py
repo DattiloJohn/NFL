@@ -20,20 +20,31 @@ from typing import Final
 import duckdb
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 from src.features.elo import ELO, EloSettings, elo_ratings
 
 SEASON_OPENER_REST: Final[int] = 7
 """Days of rest given to a team's first game of a season, as the source does."""
-FORM_HALF_LIFE: Final[float] = 8.0
-"""Games after which a team's performance counts half as much in its form."""
-QB_HALF_LIFE: Final[float] = 16.0
-"""The same, over a quarterback's own games."""
-QB_PRIOR_DROPBACKS: Final[float] = 150.0
-QB_PRIOR_EPA: Final[float] = -0.05
-"""A quarterback with no history is rated a little below average, as most newcomers play."""
-RECENT_QB_HALF_LIFE: Final[float] = 4.0
-"""Half-life of the starter rating a team has been playing with, for the change-of-starter input."""
+
+
+class FeatureSettings(BaseModel):
+    """The smoothing choices behind the form and quarterback inputs."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    form_half_life: float = 8.0
+    """Games after which a team's performance counts half as much in its form."""
+    qb_half_life: float = 16.0
+    """The same, over a quarterback's own games."""
+    qb_prior_dropbacks: float = 150.0
+    qb_prior_epa: float = -0.05
+    """A quarterback with no history is rated a little below average, as most newcomers play."""
+    recent_qb_half_life: float = 4.0
+    """Half-life of the starter rating a team has been playing with, for change-of-starter."""
+
+
+FEATURES: Final[FeatureSettings] = FeatureSettings()
 
 GAMES_SQL: Final[str] = """
 WITH dropbacks AS (
@@ -138,7 +149,9 @@ FEATURE_DESCRIPTIONS: Final[dict[str, str]] = {
 }
 
 
-def team_form(games: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
+def team_form(
+    games: pd.DataFrame, team_games: pd.DataFrame, settings: FeatureSettings = FEATURES
+) -> pd.DataFrame:
     """Each team's days of rest and form entering each game, one row per (``game_id``, ``team``).
 
     Rest is counted from the game dates: the source's figure differs from them in some games.
@@ -154,14 +167,16 @@ def team_form(games: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
     long = long.sort_values(["team", "game_date"], kind="stable").reset_index(drop=True)
     columns = list(FORM_COLUMNS)
     previous = long.groupby("team")[columns].shift(1).astype(float)
-    form = previous.groupby(long["team"]).ewm(halflife=FORM_HALF_LIFE).mean()
+    form = previous.groupby(long["team"]).ewm(halflife=settings.form_half_life).mean()
     long[columns] = form.droplevel(0).sort_index()
     since_last = long.groupby(["team", "season"])["game_date"].diff().dt.days
     long["rest"] = since_last.fillna(SEASON_OPENER_REST)
     return long[["game_id", "team", "rest", *columns]]
 
 
-def qb_ratings(starts: pd.DataFrame, qb_games: pd.DataFrame) -> pd.DataFrame:
+def qb_ratings(
+    starts: pd.DataFrame, qb_games: pd.DataFrame, settings: FeatureSettings = FEATURES
+) -> pd.DataFrame:
     """Each listed starter's rating and experience from games before the date he starts.
 
     ``starts`` needs ``game_date`` and ``qb_id``; the result keeps its index and adds
@@ -169,7 +184,7 @@ def qb_ratings(starts: pd.DataFrame, qb_games: pd.DataFrame) -> pd.DataFrame:
     """
     history = qb_games.sort_values(["qb_id", "game_date"], kind="stable").reset_index(drop=True)
     by_qb = history.groupby("qb_id")[["epa", "dropbacks"]]
-    decayed = by_qb.ewm(halflife=QB_HALF_LIFE).sum().droplevel(0).sort_index()
+    decayed = by_qb.ewm(halflife=settings.qb_half_life).sum().droplevel(0).sort_index()
     history["decayed_epa"] = decayed["epa"]
     history["decayed_dropbacks"] = decayed["dropbacks"]
     history["career_dropbacks"] = by_qb.cumsum()["dropbacks"]
@@ -179,8 +194,9 @@ def qb_ratings(starts: pd.DataFrame, qb_games: pd.DataFrame) -> pd.DataFrame:
     joined = pd.merge_asof(
         known.reset_index(), history, on="game_date", by="qb_id", allow_exact_matches=False
     ).set_index("index")
-    rating = (joined["decayed_epa"].fillna(0) + QB_PRIOR_DROPBACKS * QB_PRIOR_EPA) / (
-        joined["decayed_dropbacks"].fillna(0) + QB_PRIOR_DROPBACKS
+    prior = settings.qb_prior_dropbacks
+    rating = (joined["decayed_epa"].fillna(0) + prior * settings.qb_prior_epa) / (
+        joined["decayed_dropbacks"].fillna(0) + prior
     )
     return starts.assign(
         qb_rating=rating,
@@ -205,7 +221,9 @@ def fill_starters(games: pd.DataFrame) -> pd.DataFrame:
     return games
 
 
-def quarterback_inputs(games: pd.DataFrame, qb_games: pd.DataFrame) -> pd.DataFrame:
+def quarterback_inputs(
+    games: pd.DataFrame, qb_games: pd.DataFrame, settings: FeatureSettings = FEATURES
+) -> pd.DataFrame:
     """One row per (``game_id``, ``team``): starter rating, experience and change of starter.
 
     The rating a team has recently played with counts played games only, so projected starters
@@ -218,9 +236,9 @@ def quarterback_inputs(games: pd.DataFrame, qb_games: pd.DataFrame) -> pd.DataFr
         sides.append(rows)
     long = pd.concat(sides).sort_values(["team", "game_date"], kind="stable")
     long = long.reset_index(drop=True)
-    long = qb_ratings(long, qb_games)
+    long = qb_ratings(long, qb_games, settings)
     previous = long["qb_rating"].where(long["played"]).groupby(long["team"]).shift(1)
-    recent = previous.groupby(long["team"]).ewm(halflife=RECENT_QB_HALF_LIFE).mean()
+    recent = previous.groupby(long["team"]).ewm(halflife=settings.recent_qb_half_life).mean()
     long["qb_change"] = long["qb_rating"] - recent.droplevel(0).sort_index()
     return long[["game_id", "team", "qb_rating", "qb_experience", "qb_change"]]
 
@@ -230,6 +248,7 @@ def build_features(
     team_games: pd.DataFrame,
     qb_games: pd.DataFrame,
     elo: EloSettings = ELO,
+    settings: FeatureSettings = FEATURES,
 ) -> pd.DataFrame:
     """The model frame: every game of ``games`` (date order) with its pre-game inputs.
 
@@ -247,8 +266,8 @@ def build_features(
     frame["division_game"] = games["division_game"].astype(float)
     frame["is_playoffs"] = games["is_playoffs"].astype(float)
 
-    per_team = team_form(games, team_games).merge(
-        quarterback_inputs(games, qb_games), on=["game_id", "team"]
+    per_team = team_form(games, team_games, settings).merge(
+        quarterback_inputs(games, qb_games, settings), on=["game_id", "team"]
     )
     inputs = [column for column in per_team.columns if column not in ("game_id", "team")]
     sides = {}
@@ -291,10 +310,10 @@ def apply_starters(
     return games
 
 
-def load_features(
+def load_tables(
     connection: duckdb.DuckDBPyConnection, starters: Mapping[str, str] | None = None
-) -> pd.DataFrame:
-    """Read silver and build the model frame; ``starters`` corrects upcoming quarterbacks."""
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The games, team-games and quarterback-games that :func:`build_features` reads."""
     games = connection.execute(GAMES_SQL).df()
     games["game_date"] = pd.to_datetime(games["game_date"])
     games["played"] = games["played"].astype(bool)
@@ -303,4 +322,4 @@ def load_features(
         games = apply_starters(games, starters, connection.execute(QUARTERBACKS_SQL).df())
     qb_games = connection.execute(QB_GAME_SQL).df()
     qb_games["game_date"] = pd.to_datetime(qb_games["game_date"])
-    return build_features(games, connection.execute(TEAM_GAME_SQL).df(), qb_games)
+    return games, connection.execute(TEAM_GAME_SQL).df(), qb_games
