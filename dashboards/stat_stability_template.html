@@ -5,6 +5,7 @@
 /* Layout: one working column. A control row scopes the reliability chart, its legend
    and the table below it; the prediction charts and their table follow as a second act. */
 :root {
+  scrollbar-color: var(--rule) transparent;   /* inherited: every scrollbar follows the theme */
   --bg: #f6f6f3; --surface: #fcfcfb; --ink: #14140f; --ink-2: #52514e; --muted: #898781;
   --rule: #dddcd4; --grid: #ecebe5; --wash: #efeee8; --accent: #2a78d6;
   --ref: #c8322f;
@@ -30,44 +31,45 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 1.5; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: calc(14px * var(--text-scale, 1)); line-height: 1.5; }
 .page { max-width: 1180px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 56px; display: flex; flex-direction: column; gap: 28px; }
 h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; }
-h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; }
-h2 { font-size: 19px; font-weight: 600; }
-h3 { font-size: 15px; font-weight: 600; }
+h1 { font-size: calc(30px * var(--text-scale, 1)); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: calc(19px * var(--text-scale, 1)); font-weight: 600; }
+h3 { font-size: calc(15px * var(--text-scale, 1)); font-weight: 600; }
 p { margin: 0; }
 .lede { color: var(--ink-2); max-width: 68ch; margin-top: 6px; }
-.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.eyebrow { font-family: var(--mono); font-size: calc(11px * var(--text-scale, 1)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 header.top { display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--rule); padding-bottom: 20px; }
 section { display: flex; flex-direction: column; gap: 14px; }
 .sub { color: var(--ink-2); max-width: 72ch; }
 
 .controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.field > label, .field > span.lab { font-size: 11px; font-family: var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.field > label, .field > span.lab { font-size: calc(11px * var(--text-scale, 1)); font-family: var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 select, .seg button, .chip, th button { font: inherit; color: var(--ink); }
 input[type="number"] { width: 96px; font: inherit; font-family: var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; }
 select { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; max-width: 100%; }
-.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--surface); }
-.seg button { border: 0; background: transparent; padding: 7px 13px; cursor: pointer; }
-.seg button + button { border-left: 1px solid var(--rule); }
-.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.seg button { border: 1px solid var(--rule); border-radius: 6px; background: var(--wash); color: var(--ink-2); padding: 7px 13px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+input { accent-color: var(--accent); }
 input[type="range"] { width: 190px; max-width: 100%; accent-color: var(--accent); }
-.rangeval { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.rangeval { font-family: var(--mono); font-size: calc(12px * var(--text-scale, 1)); color: var(--ink-2); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { border: 1px solid var(--rule); background: var(--surface); border-radius: 999px; padding: 4px 11px; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 280px; overflow-y: auto; padding: 2px; }
+.chipsection { flex-basis: 100%; margin-top: 4px; font-size: calc(11px * var(--text-scale, 1)); font-family: var(--mono); color: var(--muted); }
+.chip { border: 1px solid var(--rule); background: var(--surface); border-radius: 999px; padding: 4px 11px; font-size: calc(13px * var(--text-scale, 1)); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
 .chip i { width: 14px; height: 3px; border-radius: 2px; background: transparent; display: inline-block; }
 .chip[aria-pressed="true"] { border-color: var(--ink-2); background: var(--wash); font-weight: 500; }
 .chip:disabled { opacity: 0.45; cursor: not-allowed; }
-.hint { font-size: 12px; color: var(--muted); }
+.hint { font-size: calc(12px * var(--text-scale, 1)); color: var(--muted); }
 
 .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.plot { position: relative; height: 400px; }
-.plot.short { height: 290px; }
-.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.14); min-width: 150px; z-index: 3; }
+.plot { position: relative; height: calc(400px * var(--text-scale, 1)); }
+.plot.short { height: calc(290px * var(--text-scale, 1)); }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: calc(12px * var(--text-scale, 1)); box-shadow: 0 6px 18px rgba(0,0,0,0.14); min-width: 150px; z-index: 3; }
 .tip .th { font-family: var(--mono); color: var(--muted); margin-bottom: 4px; }
 .tip .tr { display: flex; align-items: center; gap: 7px; justify-content: space-between; }
 .tip .tr span.nm { color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
@@ -75,30 +77,31 @@ input[type="range"] { width: 190px; max-width: 100%; accent-color: var(--accent)
 .key { width: 14px; height: 3px; border-radius: 2px; display: inline-block; flex: none; }
 
 .legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 18px; }
-.legend .li { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 8px; align-items: center; font-size: 13px; min-width: 0; }
+.legend .li { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 8px; align-items: center; font-size: calc(13px * var(--text-scale, 1)); min-width: 0; }
 .legend .li .nm { font-weight: 500; }
-.legend .li .pts { grid-column: 2; font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
-.refkey { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.legend .li .pts { grid-column: 2; white-space: pre-line; font-family: var(--mono); font-size: calc(12px * var(--text-scale, 1)); color: var(--ink-2); }
+.refkey { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--text-scale, 1)); color: var(--ink-2); }
 .refkey i { width: 20px; border-top: 2px dashed var(--ref); display: inline-block; }
 
 .tablewrap { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+table { border-collapse: collapse; width: 100%; font-size: calc(13px * var(--text-scale, 1)); }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 th { border-bottom: 1px solid var(--rule); }
-th button { background: none; border: 0; padding: 0; cursor: pointer; font-size: 11px; font-family: var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+th button { background: none; border: 0; padding: 0; cursor: pointer; font-size: calc(11px * var(--text-scale, 1)); font-family: var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 th button[aria-sort] { color: var(--ink); }
 td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 td.stat { white-space: normal; min-width: 180px; }
 tr.on td.stat { font-weight: 600; }
-td .plotbtn { font: inherit; font-size: 12px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); border-radius: 5px; padding: 2px 8px; cursor: pointer; }
+td .plotbtn { font: inherit; font-size: calc(12px * var(--text-scale, 1)); border: 1px solid var(--rule); background: var(--surface); color: var(--ink); border-radius: 5px; padding: 2px 8px; cursor: pointer; }
 td .plotbtn:disabled { opacity: 0.4; cursor: not-allowed; }
 .never { color: var(--muted); }
+.within { display: block; font-size: calc(11px * var(--text-scale, 1)); color: var(--muted); }
 .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
-.cap { font-size: 12px; color: var(--ink-2); }
-footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
-#defn { position: fixed; z-index: 10; max-width: 300px; background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.45; box-shadow: 0 6px 18px rgba(0,0,0,0.18); pointer-events: none; opacity: 0; transition: opacity 0.12s; }
+.cap { font-size: calc(12px * var(--text-scale, 1)); color: var(--ink-2); }
+footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: calc(12px * var(--text-scale, 1)); color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+#defn { position: fixed; z-index: 10; max-width: 300px; background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: calc(12px * var(--text-scale, 1)); line-height: 1.45; box-shadow: 0 6px 18px rgba(0,0,0,0.18); pointer-events: none; opacity: 0; transition: opacity 0.12s; }
 #defn.on { opacity: 1; }
-@media (max-width: 560px) { h1 { font-size: 24px; } .plot { height: 320px; } .panel { padding: 14px 12px 12px; } }
+@media (max-width: 560px) { h1 { font-size: calc(24px * var(--text-scale, 1)); } .plot { height: calc(320px * var(--text-scale, 1)); } .panel { padding: 14px 12px 12px; } }
 </style>
 
 <div class="page">
@@ -110,7 +113,7 @@ footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: 12px; 
 
   <section aria-labelledby="h-rel">
     <h2 id="h-rel">Reliability by sample size</h2>
-    <p class="sub">Reliability runs from 0 (all noise) to 1 (all player). At 0.5 a stat is half signal, the usual "stabilization point"; 0.7 is a stricter bar. Each curve uses player-seasons (team-seasons for teams) with at least that many events.</p>
+    <p class="sub">Reliability runs from 0 (all noise) to 1 (all player). At 0.5 a stat is half signal, the usual "stabilization point"; 0.7 is a stricter bar. Each curve uses player-seasons (team-seasons for teams) with at least that many events. Every percentile-card stat is here; those not built from single plays are listed under Games, where one game is one event. Dashed lines and the small figures in the tables remove league trends: each value is measured against its season's average among the players in the sample, so a change shared by everyone no longer counts as telling players apart. Counting stats (yards, attempts, touchdowns) look stable within a few games mostly because starters and backups differ in playing time, not because of skill.</p>
     <div class="controls">
       <div class="field"><span class="lab">Players</span>
         <div class="seg" id="seg-entity"></div></div>
@@ -128,13 +131,14 @@ footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: 12px; 
     <div class="panel">
       <div class="plot"><canvas id="c-rel" aria-label="Reliability by sample size" role="img"></canvas><div class="tip" id="tip-rel" hidden></div></div>
       <div class="legend" id="legend"></div>
-      <div style="display:flex;gap:16px;flex-wrap:wrap"><span class="refkey"><i></i>reference levels 0.5 and 0.7</span><span class="cap">Dots mark the first sample size at which a stat reaches each level.</span></div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap"><span class="refkey"><i></i>reference levels 0.5 and 0.7</span><span class="cap">Solid lines pool all seasons; dashed lines remove league trends. Dots mark the first sample size at which a pooled line reaches each level.</span></div>
     </div>
     <div class="panel">
       <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline">
         <h3 id="tbl-title">Stabilization points</h3>
         <label class="cap" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="chk-all"> show every sample unit</label>
       </div>
+      <p class="cap">The small figure under a value has league trends removed. Sorting uses the pooled value.</p>
       <div class="tablewrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
     </div>
   </section>
@@ -165,6 +169,7 @@ footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: 12px; 
         <div class="field"><label for="sel-target">Next season's</label><select id="sel-target"></select></div>
         <p class="cap" id="ns-cap"></p>
         <div class="plot short"><canvas id="c-ns" aria-label="Predicting next season" role="img"></canvas><div class="tip" id="tip-ns" hidden></div></div>
+        <div class="legend" id="legend-ns"></div>
         <p class="hint" id="ns-missing"></p>
       </div>
     </div>
@@ -180,7 +185,7 @@ footer { border-top: 1px solid var(--rule); padding-top: 14px; font-size: 12px; 
 
   <footer>
     <span id="foot-data"></span>
-    <span>Seasons: stats that need a named receiver skip 2003-2008 (the source names none on incomplete passes); CPOE and air yards start in 2006 (air yards per target in 2009, once receivers are named), snap share in 2013. The current season is partial and counts only where a player has the full-season minimum. Reliability: Cronbach's alpha over a player's first n events, and odd-even split-half with the Spearman-Brown correction. A stat with too few qualifying player-seasons at a sample size is not drawn there.</span>
+    <span>Seasons: stats that need a named receiver skip 2003-2008 (the source names none on incomplete passes); CPOE and air yards start in 2006 (air yards per target in 2009, once receivers are named), PFF in 2006, snap share in 2013, Next Gen Stats in 2016, Pro Football Reference in 2018 and FTN play-action in 2022; a card stat skips every season the card holds no value for. The current season is partial: in next-season results it counts only where a player has the full-season minimum, and card stats leave it out. Reliability: Cronbach's alpha over a player's first n events, and odd-even split-half with the Spearman-Brown correction. A stat with too few qualifying player-seasons at a sample size is not drawn there.</span>
   </footer>
 </div>
 
@@ -191,6 +196,7 @@ const DATA = __DATA__;
 const UNIT = DATA.units;
 const UNIT_SHORT = { dropback: "dropbacks", attempt: "attempts", carry: "carries", target: "targets", reception: "receptions", game: "games", play: "plays" };
 const UNIT_ORDER = ["dropback", "attempt", "carry", "target", "reception", "play", "game"];
+const SECTION_ORDER = ["Passing", "Rushing", "Receiving", "Situations", "Record", "Offense", "Defense", "PFF", "PFF offense", "PFF defense", "Usage and fantasy", "Not on the card"];
 const DEFAULTS = {
   qb: { dropback: ["epa_per_dropback", "sack_rate", "dropback_success_rate"], attempt: ["completion_pct", "yards_per_attempt", "cpoe", "interception_rate"], game: ["ppr_points", "passing_yards_per_game"] },
   rb: { carry: ["yards_per_carry", "epa_per_carry", "rush_success_rate", "explosive_run_rate"], target: ["catch_rate", "yards_per_target", "epa_per_target"], game: ["ppr_points", "rushing_yards_per_game"] },
@@ -206,7 +212,12 @@ const state = { entity: "qb", unit: "dropback", method: "alpha", xmax: null, pic
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const fmtN = (v) => (v == null ? "never" : Math.round(v).toLocaleString("en-US"));
+const scaled = (size) => size * (parseFloat(css("--text-scale")) || 1);
+const chartFont = (name, size) => ({ family: css(name), size: scaled(size) });
+const canvasFont = (size) => `${scaled(size)}px ${css("--mono")}`;
 const fmtR = (v) => (v == null ? "–" : v.toFixed(2));
+// a pooled figure, with the league-trends-removed one small beneath it
+const trendCell = (main, without, missing) => { const td = el("td", { className: "num" + (missing ? " never" : "") }, main); td.append(el("span", { className: "within" }, without)); return td; };
 const label = (stat) => (DATA.stats[stat] ? DATA.stats[stat].label : stat);
 const el = (tag, props = {}, text) => { const node = Object.assign(document.createElement(tag), props); if (text != null) node.textContent = text; return node; };
 
@@ -223,13 +234,13 @@ function involvedUnits() { const set = new Set([state.unit, ...state.picked.map(
 // units the reliability chart's x axis counts in: only those of the charted stats
 function chartUnits() { const set = new Set(state.picked.map((p) => unitOf(p.stat))); return set.size ? UNIT_ORDER.filter((u) => set.has(u)) : [state.unit]; }
 const seriesName = (stat) => (chartUnits().length > 1 ? `${label(stat)} · ${UNIT_SHORT[unitOf(stat)]}` : label(stat));
-function series(stat) {
+function series(stat, suffix = "") {
   const curve = DATA.curves[state.entity][stat];
   const points = [];
-  curve.n.forEach((n, i) => { const y = curve[state.method][i]; if (y != null) points.push({ x: n, y }); });
+  curve.n.forEach((n, i) => { const y = curve[state.method + suffix][i]; if (y != null) points.push({ x: n, y }); });
   return points;
 }
-function crossing(stat, level) { return DATA.points[state.entity][stat][`${state.method}_${level}`]; }
+function crossing(stat, level, suffix = "") { return DATA.points[state.entity][stat][`${state.method}${suffix}_${level}`]; }
 function interpolate(points, x) {
   if (!points.length || x < points[0].x || x > points[points.length - 1].x) return null;
   for (let i = 1; i < points.length; i++) {
@@ -255,8 +266,8 @@ function resetPicks() {
 /* ---------- shared chart pieces ---------- */
 const charts = {};
 function baseOptions(xTitle, yTitle) {
-  const tick = { color: css("--muted"), font: { family: "IBM Plex Mono", size: 11 } };
-  const title = (text) => ({ display: true, text, color: css("--ink-2"), font: { family: "IBM Plex Sans", size: 12 } });
+  const tick = { color: css("--muted"), font: chartFont("--mono", 11) };
+  const title = (text) => ({ display: true, text, color: css("--ink-2"), font: chartFont("--body", 12) });
   return {
     responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
     plugins: { legend: { display: false }, tooltip: { enabled: false } },
@@ -315,7 +326,7 @@ const refLines = {
   beforeDatasetsDraw(chart) {
     const { ctx, chartArea: a, scales } = chart;
     ctx.save(); ctx.strokeStyle = css("--ref"); ctx.fillStyle = css("--ref"); ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
-    ctx.font = "11px 'IBM Plex Mono', monospace"; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+    ctx.font = canvasFont(11); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
     [0.5, 0.7].forEach((level) => {
       const y = scales.y.getPixelForValue(level);
       if (y < a.top || y > a.bottom) return;
@@ -344,7 +355,7 @@ const crossingDots = {
   },
 };
 function renderReliability() {
-  const all = state.picked.map((p) => ({ ...p, points: series(p.stat) }));
+  const all = state.picked.map((p) => ({ ...p, points: series(p.stat), without: series(p.stat, "_within") }));
   const units = chartUnits(), mixed = units.length > 1, fullMax = Math.max(1, ...units.flatMap((u) => statsFor(state.entity, u)).map((s) => Math.max(...DATA.curves[state.entity][s].n)));
   const range = document.getElementById("rng-x");
   range.max = fullMax; range.min = Math.min(fullMax, Math.max(5, Math.round(fullMax / 40))); range.step = Math.max(1, Math.round(fullMax / 200));
@@ -352,29 +363,33 @@ function renderReliability() {
   range.value = Math.min(state.xmax, fullMax);
   const typed = document.getElementById("num-x"); if (document.activeElement !== typed) typed.value = Math.round(state.xmax);
   document.getElementById("rng-x-val").textContent = `${mixed ? "of each stat's own count" : UNIT[units[0]].toLowerCase()} · the data reaches ${fullMax.toLocaleString("en-US")}`;
-  const lowest = Math.min(0, ...all.flatMap((s) => s.points.filter((pt) => pt.x <= state.xmax).map((pt) => pt.y)));
+  const lowest = Math.min(0, ...all.flatMap((s) => [...s.points, ...s.without].filter((pt) => pt.x <= state.xmax).map((pt) => pt.y)));
   const options = baseOptions(units.map((u) => UNIT[u]).join(" / "), METHOD_LABEL[state.method]);
   options.scales.x.min = 0; options.scales.x.max = state.xmax;
   options.scales.y.min = Math.floor(lowest * 10) / 10; options.scales.y.max = 1;
   mount("c-rel", {
     type: "line",
-    data: { datasets: all.map((s) => ({ data: s.points, borderColor: css(`--s${s.slot}`), borderWidth: 2, pointRadius: 0, tension: 0 })) },
+    data: { datasets: all.flatMap((s) => [[s.points, []], [s.without, [5, 4]]].map(([data, borderDash]) => ({ data, borderDash, borderColor: css(`--s${s.slot}`), borderWidth: borderDash.length ? 1.5 : 2, pointRadius: 0, tension: 0 }))) },
     options,
     plugins: [refLines, crossingDots, crosshair("tip-rel",
-      (x) => all.map((s) => ({ name: seriesName(s.stat), color: css(`--s${s.slot}`), v: interpolate(s.points, x) }))
-        .filter((r) => r.v != null).sort((p, q) => q.v - p.v).map((r) => ({ ...r, value: r.v.toFixed(3) })),
+      (x) => all.map((s) => ({ name: seriesName(s.stat), color: css(`--s${s.slot}`), v: interpolate(s.points, x), w: interpolate(s.without, x) }))
+        .filter((r) => r.v != null).sort((p, q) => q.v - p.v).map((r) => ({ ...r, value: `${r.v.toFixed(3)} · ${r.w == null ? "–" : r.w.toFixed(3)} without trends` })),
       (x) => `${Math.round(x).toLocaleString("en-US")} ${mixed ? "(each stat in its own count)" : UNIT[units[0]].toLowerCase()}`)],
   });
   const legend = document.getElementById("legend"); legend.replaceChildren();
-  all.forEach((s) => legend.append(legendRow(css(`--s${s.slot}`), seriesName(s.stat), [0.5, 0.7].map((level) => { const n = crossing(s.stat, level); return `${level} at ${fmtN(n)}${mixed && n != null ? " " + UNIT_SHORT[unitOf(s.stat)] : ""}`; }).join(" · "), DATA.stats[s.stat].definition)));
+  const reached = (stat, suffix) => [0.5, 0.7].map((level) => { const n = crossing(stat, level, suffix); return `${level} at ${fmtN(n)}${mixed && n != null ? " " + UNIT_SHORT[unitOf(stat)] : ""}`; }).join(" · ");
+  all.forEach((s) => legend.append(legendRow(css(`--s${s.slot}`), seriesName(s.stat), `${reached(s.stat, "")}\nwithout trends: ${reached(s.stat, "_within")}`, DATA.stats[s.stat].definition)));
   if (!all.length) legend.append(el("span", { className: "hint" }, "Pick a stat above to draw its curve."));
 }
 function renderChips() {
   const full = state.picked.length >= MAX_SERIES;
   [["chips", "chips-hint"], ["chips-2", "chips-hint-2"]].forEach(([boxId, hintId]) => {
-    const box = document.getElementById(boxId); box.replaceChildren();
+    const box = document.getElementById(boxId), scrolled = box.scrollTop; box.replaceChildren();
     const others = state.picked.map((p) => p.stat).filter((s) => unitOf(s) !== state.unit);
-    [...statsFor(state.entity, state.unit), ...others].forEach((stat) => {
+    const sectionOf = (stat) => DATA.sections[state.entity][stat];
+    const shown = [...statsFor(state.entity, state.unit), ...others].sort((a, b) => SECTION_ORDER.indexOf(sectionOf(a)) - SECTION_ORDER.indexOf(sectionOf(b)));
+    shown.forEach((stat, n) => {
+      if (n === 0 || sectionOf(stat) !== sectionOf(shown[n - 1])) box.append(el("span", { className: "chipsection" }, sectionOf(stat)));
       const chosen = state.picked.find((p) => p.stat === stat);
       const chip = el("button", { type: "button", className: "chip" });
       chip.dataset.defn = DATA.stats[stat].definition;
@@ -385,12 +400,14 @@ function renderChips() {
       chip.addEventListener("click", () => { pick(stat); renderAll(); });
       box.append(chip);
     });
+    box.append(el("span", { className: "chipsection" }, "Shortcuts"));
     [["Clear all", () => { state.picked = []; state.xmax = null; }], [`Defaults for ${UNIT[state.unit].toLowerCase()}`, () => resetPicks()]].forEach(([text, action]) => {
       const shortcut = el("button", { type: "button", className: "chip" }, text);
       shortcut.setAttribute("aria-pressed", "false"); shortcut.style.fontStyle = "italic";
       shortcut.addEventListener("click", () => { action(); renderAll(); });
       box.append(shortcut);
     });
+    box.scrollTop = scrolled;
     document.getElementById(hintId).textContent = (full ? "Seven is the most the chart can tell apart. Remove one to add another." : `${state.picked.length} of up to ${MAX_SERIES} charted.`) + " Change the sample unit to add stats counted in another unit; they stay on the chart. Hover a stat for its definition.";
   });
 }
@@ -401,7 +418,8 @@ function renderTable() {
     const curve = DATA.curves[state.entity][stat];
     let last = -1; curve[state.method].forEach((v, i) => { if (v != null) last = i; });
     return { stat, name: label(stat), unit: UNIT[DATA.stats[stat].unit], p5: crossing(stat, 0.5), p7: crossing(stat, 0.7),
-      maxn: last >= 0 ? curve.n[last] : null, atmax: last >= 0 ? curve[state.method][last] : null, players: last >= 0 ? curve.players[last] : null };
+      p5w: crossing(stat, 0.5, "_within"), p7w: crossing(stat, 0.7, "_within"),
+      maxn: last >= 0 ? curve.n[last] : null, atmax: last >= 0 ? curve[state.method][last] : null, atmaxw: last >= 0 ? curve[`${state.method}_within`][last] : null, players: last >= 0 ? curve.players[last] : null };
   });
   const { col, dir } = state.sort;
   rows.sort((a, b) => {
@@ -427,8 +445,8 @@ function renderTable() {
     const name = el("td", { className: "stat" }, r.name);
     name.dataset.defn = DATA.stats[r.stat].definition;
     tr.append(name, el("td", {}, r.unit));
-    [r.p5, r.p7].forEach((v) => tr.append(el("td", { className: "num" + (v == null ? " never" : "") }, fmtN(v))));
-    tr.append(el("td", { className: "num" }, r.maxn == null ? "–" : r.maxn.toLocaleString("en-US")), el("td", { className: "num" }, fmtR(r.atmax)),
+    [[r.p5, r.p5w], [r.p7, r.p7w]].forEach(([v, w]) => tr.append(trendCell(fmtN(v), fmtN(w), v == null)));
+    tr.append(el("td", { className: "num" }, r.maxn == null ? "–" : r.maxn.toLocaleString("en-US")), trendCell(fmtR(r.atmax), fmtR(r.atmaxw), r.atmax == null),
       el("td", { className: "num" }, r.players == null ? "–" : r.players.toLocaleString("en-US")));
     const cell = el("td");
     const button = el("button", { type: "button", className: "plotbtn" }, chosen ? "Remove" : "Chart");
@@ -451,7 +469,7 @@ function renderControls() {
 function seasonPair(stat, target) {
   const pairs = DATA.season_pairs[state.entity], i = pairs.stats.indexOf(stat), j = pairs.stats.indexOf(target === "same" ? stat : target);
   if (i < 0 || j < 0 || pairs.r[i][j] == null) return null;
-  return { r: pairs.r[i][j], ci_low: pairs.ci_low[i][j], ci_high: pairs.ci_high[i][j], players: pairs.players[i][j] };
+  return Object.fromEntries(Object.keys(pairs).filter((k) => k !== "stats").map((k) => [k, pairs[k][i][j]]));
 }
 function targetLabel(target) { return target === "same" ? "same stat" : label(target); }
 function renderTargetSelect() {
@@ -472,11 +490,12 @@ function bandChart(id, tipId, legendId, groups, xTitle, xOf, headerOf) {
     datasets.push({ data: g.rows.map((r) => ({ x: xOf(r), y: r.ci_high })), borderWidth: 0, pointRadius: 0, fill: "+1", backgroundColor: color + "26" });
     datasets.push({ data: g.rows.map((r) => ({ x: xOf(r), y: r.ci_low })), borderWidth: 0, pointRadius: 0, fill: false });
     datasets.push({ data: g.rows.map((r) => ({ x: xOf(r), y: r.r })), borderColor: color, borderWidth: 2, pointRadius: g.rows.length <= 12 ? 4 : 0, pointBackgroundColor: color, pointBorderColor: css("--surface"), pointBorderWidth: 2 });
+    datasets.push({ data: g.rows.map((r) => ({ x: xOf(r), y: r.r_within })), borderColor: color, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 });
   });
   const options = baseOptions(xTitle, "Correlation (r)");
   mount(id, { type: "line", data: { datasets }, options, plugins: [crosshair(tipId, (x) => groups.map((g, i) => {
     const nearest = g.rows.reduce((best, r) => (Math.abs(xOf(r) - x) < Math.abs(xOf(best) - x) ? r : best), g.rows[0]);
-    return { name: g.name, color: g.color, value: `${nearest.r.toFixed(3)}  (${nearest.ci_low.toFixed(2)} to ${nearest.ci_high.toFixed(2)})`, at: xOf(nearest) };
+    return { name: g.name, color: g.color, value: `${nearest.r.toFixed(3)}  (${nearest.ci_low.toFixed(2)} to ${nearest.ci_high.toFixed(2)}) · ${fmtR(nearest.r_within)} without trends`, at: xOf(nearest) };
   }), (x) => headerOf(groups[0].rows.reduce((best, r) => (Math.abs(xOf(r) - x) < Math.abs(xOf(best) - x) ? r : best), groups[0].rows[0])))] });
   const legend = document.getElementById(legendId); legend.replaceChildren();
   groups.forEach((g) => legend.append(legendRow(g.color, g.name, g.detail)));
@@ -493,13 +512,13 @@ function listMissing(id, stats, reason) {
 function renderNextGames() {
   const settings = GAMES, who = entityLabel(state.entity);
   document.getElementById("ng-title").textContent = `First K games predicting the next ${settings.horizon} games`;
-  document.getElementById("ng-cap").textContent = `${who}. Each charted stat over a player's first K games of a season against the same stat over his next ${settings.horizon}. Only player-seasons with at least K + ${settings.horizon} games count.`;
+  document.getElementById("ng-cap").textContent = `${who}. Each charted stat over a player's first K games of a season against the same stat over his next ${settings.horizon}. Only player-seasons with at least K + ${settings.horizon} games count. Solid lines pool all seasons; dashed lines remove league trends.`;
   const groups = [], missing = [];
   state.picked.forEach((p) => {
     const rows = (DATA.next_games[state.entity][p.stat] || []).slice().sort((a, b) => a.window - b.window);
     if (!rows.length) { missing.push(p.stat); return; }
     const last = rows[rows.length - 1];
-    groups.push({ name: label(p.stat), slot: p.slot, rows, detail: `r ${last.r.toFixed(2)} after ${last.window} games` });
+    groups.push({ name: label(p.stat), slot: p.slot, rows, detail: `r ${last.r.toFixed(2)} after ${last.window} games\nwithout trends: ${fmtR(last.r_within)}` });
   });
   listMissing("ng-missing", missing, "too few player-seasons");
   if (!groups.length) { emptyChart("c-ng", "legend-ng"); return; }
@@ -512,7 +531,7 @@ function renderNextSeason() {
   document.getElementById("ns-cap").textContent = (state.target === "same"
     ? "Each charted stat over a full season against the same stat the following season: how much of it carries over."
     : `Each charted stat over a full season against the player's ${targetName} the following season. ${state.entity === "team" ? "For defensive stats lower is better, so a stronger negative value can mean a better predictor." : ""}`)
-    + " A full season is counted in each stat's own unit (300 dropbacks, 100 carries, 60 targets, 10 games and so on), for the predictor and for the stat being predicted.";
+    + " A full season is counted in each stat's own unit (300 dropbacks, 100 carries, 60 targets, 10 games and so on), for the predictor and for the stat being predicted. A stat that is only on the percentile card uses the card's season value instead, for players the card counts as qualified. Each side of a pair follows its own stat's rule: when next season's stat is built from plays (PPR points per game, say), it needs that stat's full-season minimum, not the card's. Solid bars pool every season. Pale bars remove league trends: each value is measured against the average of the players paired in its season, so a rise or fall shared by everyone no longer counts as carrying over.";
   const rows = [], missing = [];
   state.picked.forEach((p) => {
     const result = seasonPair(p.stat, state.target);
@@ -520,30 +539,39 @@ function renderNextSeason() {
     rows.push({ ...result, stat: p.stat, slot: p.slot });
   });
   listMissing("ns-missing", missing, "too few player-seasons");
-  if (!rows.length) { emptyChart("c-ns"); return; }
+  if (!rows.length) { emptyChart("c-ns", "legend-ns"); return; }
   rows.sort((a, b) => b.r - a.r);
   const options = baseOptions(`Correlation with next season's ${targetName} (r)`, "");
   options.indexAxis = "y"; options.parsing = true;
-  const low = Math.min(0, ...rows.map((r) => r.ci_low)), high = Math.max(0, ...rows.map((r) => r.ci_high));
+  // one series per version: pooled (solid), then league trends removed (pale)
+  const versions = [{ suffix: "", alpha: "", name: "All seasons pooled" }, { suffix: "_within", alpha: "66", name: "League trends removed" }];
+  const bounds = (key) => rows.flatMap((r) => versions.map((v) => r[key + v.suffix] ?? 0));
+  const low = Math.min(0, ...bounds("ci_low")), high = Math.max(0, ...bounds("ci_high"));
   options.scales = { x: { ...options.scales.x, grid: { color: css("--grid") }, min: low < 0 ? Math.floor((low - 0.25) * 10) / 10 : 0, max: Math.min(1.25, Math.ceil((high + 0.2) * 10) / 10) },
-    y: { type: "category", grid: { display: false }, border: { display: false }, ticks: { color: css("--ink"), font: { family: "IBM Plex Sans", size: 12 } } } };
+    y: { type: "category", grid: { display: false }, border: { display: false }, ticks: { color: css("--ink"), font: chartFont("--body", 12) } } };
   const whiskers = { id: "whiskers", afterDatasetsDraw(chart) {
-    const { ctx, scales } = chart; ctx.save(); ctx.strokeStyle = css("--ink"); ctx.fillStyle = css("--ink-2"); ctx.lineWidth = 1.5; ctx.font = "11px 'IBM Plex Mono', monospace"; ctx.textBaseline = "middle";
-    rows.forEach((r, i) => { const y = chart.getDatasetMeta(0).data[i].y, lo = scales.x.getPixelForValue(r.ci_low), hi = scales.x.getPixelForValue(r.ci_high);
-      ctx.beginPath(); ctx.moveTo(lo, y); ctx.lineTo(hi, y); ctx.moveTo(lo, y - 4); ctx.lineTo(lo, y + 4); ctx.moveTo(hi, y - 4); ctx.lineTo(hi, y + 4); ctx.stroke();
-      ctx.textAlign = r.r < 0 ? "right" : "left"; ctx.fillText(r.r.toFixed(2), r.r < 0 ? lo - 6 : hi + 6, y); });
+    const { ctx, scales } = chart; ctx.save(); ctx.strokeStyle = css("--ink"); ctx.fillStyle = css("--ink-2"); ctx.lineWidth = 1.5; ctx.font = canvasFont(11); ctx.textBaseline = "middle";
+    versions.forEach((v, series) => rows.forEach((row, i) => {
+      const r = row["r" + v.suffix]; if (r == null) return;
+      const y = chart.getDatasetMeta(series).data[i].y, lo = scales.x.getPixelForValue(row["ci_low" + v.suffix]), hi = scales.x.getPixelForValue(row["ci_high" + v.suffix]);
+      ctx.beginPath(); ctx.moveTo(lo, y); ctx.lineTo(hi, y); ctx.moveTo(lo, y - 3); ctx.lineTo(lo, y + 3); ctx.moveTo(hi, y - 3); ctx.lineTo(hi, y + 3); ctx.stroke();
+      ctx.textAlign = r < 0 ? "right" : "left"; ctx.fillText(r.toFixed(2), r < 0 ? lo - 6 : hi + 6, y); }));
     ctx.restore(); } };
   const barTip = { id: "barTip", afterEvent(chart, args) {
     const tip = document.getElementById("tip-ns"), hit = chart.getElementsAtEventForMode(args.event.native || args.event, "y", { intersect: false }, false);
     if (args.event.type === "mouseout" || !hit.length) { tip.hidden = true; return; }
     const r = rows[hit[0].index];
     tip.replaceChildren(el("div", { className: "th" }, label(r.stat)));
-    [["r", r.r.toFixed(3)], ["95% interval", `${r.ci_low.toFixed(2)} to ${r.ci_high.toFixed(2)}`], ["player-seasons", r.players.toLocaleString("en-US")]].forEach(([k, v]) => {
+    const shown = versions.map((v) => [v.name, r["r" + v.suffix] == null ? "–" : `${r["r" + v.suffix].toFixed(3)}  (${r["ci_low" + v.suffix].toFixed(2)} to ${r["ci_high" + v.suffix].toFixed(2)})`]);
+    [...shown, ["player-seasons", r.players.toLocaleString("en-US")]].forEach(([k, v]) => {
       const row = el("div", { className: "tr" }); row.append(el("span", { className: "nm" }, k), el("b", {}, v)); tip.append(row); });
     tip.hidden = false; const box = chart.canvas.parentElement.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(args.event.x + 14, box.width - tip.offsetWidth))}px`; tip.style.top = `${Math.max(0, Math.min(args.event.y - 10, box.height - tip.offsetHeight))}px`;
   } };
-  mount("c-ns", { type: "bar", data: { labels: rows.map((r) => label(r.stat)), datasets: [{ data: rows.map((r) => r.r), backgroundColor: rows.map((r) => css(`--s${r.slot}`)), borderRadius: 4, barThickness: 16 }] }, options, plugins: [whiskers, barTip] });
+  const datasets = versions.map((v) => ({ data: rows.map((r) => r["r" + v.suffix]), backgroundColor: rows.map((r) => css(`--s${r.slot}`) + v.alpha), borderRadius: 3, barThickness: scaled(11) }));
+  mount("c-ns", { type: "bar", data: { labels: rows.map((r) => label(r.stat)), datasets }, options, plugins: [whiskers, barTip] });
+  const legend = document.getElementById("legend-ns"); legend.replaceChildren();
+  versions.forEach((v) => legend.append(legendRow(css("--ink") + v.alpha, v.name)));
 }
 function renderPredTable() {
   const settings = GAMES;
@@ -552,9 +580,10 @@ function renderPredTable() {
   const involved = involvedUnits(), stats = Object.keys(DATA.curves[state.entity]).filter((s) => state.showAllPred || involved.includes(unitOf(s)));
   const rows = stats.map((stat) => {
     const row = { stat, name: label(stat), unit: UNIT[DATA.stats[stat].unit] };
-    (DATA.next_games[state.entity][stat] || []).forEach((r) => { row[`w${r.window}`] = r.r; });
+    (DATA.next_games[state.entity][stat] || []).forEach((r) => { row[`w${r.window}`] = r.r; row[`w${r.window}w`] = r.r_within; });
     const same = seasonPair(stat, "same"), other = seasonPair(stat, tableTarget);
     row.same = same ? same.r : null; row.target = other ? other.r : null;
+    row.sameWithin = same ? same.r_within : null; row.targetWithin = other ? other.r_within : null;
     row.players = same ? same.players : null;
     return row;
   });
@@ -565,7 +594,8 @@ function renderPredTable() {
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir;
   });
   const columns = [["name", "Stat", ""], ["unit", "Counted in", ""],
-    ["same", "Next season: same stat", "num"], ["target", `Next season: ${targetName}`, "num"],
+    ["same", "Next season: same stat", "num"], ["sameWithin", "Same stat, trends removed", "num"],
+    ["target", `Next season: ${targetName}`, "num"], ["targetWithin", `${targetName}, trends removed`, "num"],
     ...settings.windows.map((w) => [`w${w}`, `First ${w}`, "num"]), ["players", "Player-seasons", "num"]];
   const head = el("tr");
   columns.forEach(([key, text, cls]) => {
@@ -584,8 +614,8 @@ function renderPredTable() {
     const name = el("td", { className: "stat" }, r.name);
     name.dataset.defn = DATA.stats[r.stat].definition;
     tr.append(name, el("td", {}, r.unit));
-    tr.append(cell(r.same), cell(r.target));
-    settings.windows.forEach((w) => tr.append(cell(r[`w${w}`])));
+    tr.append(cell(r.same), cell(r.sameWithin), cell(r.target), cell(r.targetWithin));
+    settings.windows.forEach((w) => tr.append(trendCell(fmtR(r[`w${w}`] ?? null), fmtR(r[`w${w}w`] ?? null), r[`w${w}`] == null)));
     tr.append(el("td", { className: "num" + (r.players == null ? " never" : "") }, r.players == null ? "–" : r.players.toLocaleString("en-US")));
     const last = el("td");
     const button = el("button", { type: "button", className: "plotbtn" }, chosen ? "Remove" : "Chart");
@@ -594,7 +624,7 @@ function renderPredTable() {
     last.append(button); tr.append(last); body.append(tr);
   });
   document.getElementById("ptbl-title").textContent = `Predictive power, ${entityLabel(state.entity).toLowerCase()}`;
-  document.getElementById("ptbl-cap").textContent = `Correlations (r). "First K": the stat over a player's first K games against the same stat over his next ${settings.horizon}. "Next season" compares a full season with the following one: the same stat, and the player's ${targetName} (the stat chosen in the "Next season's" dropdown above; the entity's outcome stat while that says "Same stat"); player-seasons counts the same-stat pairs. A dash means too few player-seasons.`;
+  document.getElementById("ptbl-cap").textContent = `Correlations (r). "First K": the stat over a player's first K games against the same stat over his next ${settings.horizon}. "Next season" compares a full season with the following one: the same stat, and the player's ${targetName} (the stat chosen in the "Next season's" dropdown above; the entity's outcome stat while that says "Same stat"); "trends removed", and the small figure under each "First" value, measure each season against the average of its paired players; player-seasons counts the same-stat pairs. A dash means too few player-seasons.`;
 }
 function renderPrediction() { renderNextGames(); renderNextSeason(); renderPredTable(); }
 
@@ -644,7 +674,7 @@ function boot() {
   const repaint = () => { renderAll(); };
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
   new MutationObserver(repaint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(repaint);
+  if (document.fonts) { document.fonts.ready.then(repaint); document.fonts.addEventListener("loadingdone", repaint); }
 }
 boot();
 </script>

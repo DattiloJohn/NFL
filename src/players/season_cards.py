@@ -16,6 +16,7 @@ statistics are read when the ``bronze.pff_season_*`` tables exist and are NULL o
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Final, Literal
 
 import duckdb
@@ -343,10 +344,12 @@ _EVENT_COLUMNS: Final[str] = (
 _NOT_KNEEL_OR_SPIKE: Final[str] = "coalesce(qb_kneel, 0) = 0 AND coalesce(qb_spike, 0) = 0"
 
 
-def _situation(expression: str, condition: str, scale: int = 1) -> SqlText:
+def _situation(
+    expression: str, condition: str, scale: int = 1, minimum: int = MIN_SITUATION_PLAYS
+) -> SqlText:
     """Mean of ``expression`` (times ``scale``) over plays matching ``condition``; NULL if too few."""
     return (
-        f"CASE WHEN count(*) FILTER (WHERE {condition}) >= {MIN_SITUATION_PLAYS} "
+        f"CASE WHEN count(*) FILTER (WHERE {condition}) >= {minimum} "
         f"THEN {scale} * avg({expression}) FILTER (WHERE {condition}) END"
     )
 
@@ -391,40 +394,47 @@ PFF_PLAYER_COLUMNS: Final[tuple[str, ...]] = (
     "pff_yprr_man",
 )
 
-PFF_PLAYER_CTES: Final[str] = """
+
+def pff_player_ctes(
+    prefix: str = "pff_season",
+    keys: str = "stats.season",
+    where: str = "stats.span = 'REG'",
+) -> SqlText:
+    """The PFF player CTEs, from the season tables or (``prefix="pff_week"``) the weekly ones."""
+    return f"""
         , pff_ids AS (
             -- a PFF id that two players share would duplicate rows, so it is left unmatched
             SELECT pff_id, min(player_id) AS player_id FROM silver.players
             WHERE pff_id IS NOT NULL GROUP BY pff_id HAVING count(DISTINCT player_id) = 1
         ), pff_grades AS (
-            SELECT stats.season, ids.player_id, stats.grades_offense AS pff_grade_offense,
+            SELECT {keys}, ids.player_id, stats.grades_offense AS pff_grade_offense,
                    stats.grades_pass AS pff_grade_pass, stats.grades_run AS pff_grade_run,
                    stats.grades_pass_route AS pff_grade_route
-            FROM bronze.pff_season_offense_summary AS stats
+            FROM bronze.{prefix}_offense_summary AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_passing AS (
-            SELECT stats.season, ids.player_id,
+            SELECT {keys}, ids.player_id,
                    stats.pressure_to_sack_rate AS pff_pressure_to_sack_rate,
                    stats.btt_rate AS pff_big_time_throw_rate,
                    stats.twp_rate AS pff_turnover_worthy_rate,
                    stats.accuracy_percent AS pff_accuracy_rate
-            FROM bronze.pff_season_passing_summary AS stats
+            FROM bronze.{prefix}_passing_summary AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_receiving AS (
-            SELECT stats.season, ids.player_id, stats.yprr AS pff_yprr,
+            SELECT {keys}, ids.player_id, stats.yprr AS pff_yprr,
                    stats.drop_rate AS pff_drop_rate,
                    -- a season where nobody has a contested catch is not charted (2015)
                    CASE WHEN max(stats.contested_catch_rate) OVER (PARTITION BY stats.season) > 0
                         THEN stats.contested_catch_rate END AS pff_contested_catch_rate,
                    stats.slot_rate AS pff_slot_rate,
                    stats.grades_hands_drop AS pff_grade_hands
-            FROM bronze.pff_season_receiving_summary AS stats
+            FROM bronze.{prefix}_receiving_summary AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_rushing AS (
-            SELECT stats.season, ids.player_id, stats.yco_attempt AS pff_yards_after_contact,
+            SELECT {keys}, ids.player_id, stats.yco_attempt AS pff_yards_after_contact,
                    stats.elusive_rating AS pff_elusive_rating,
                    stats.breakaway_percent AS pff_breakaway_percent,
                    -- 2007 is partial and 2012-2013 are empty or all gap runs: a season needs 1,000 zone runs
@@ -432,39 +442,42 @@ PFF_PLAYER_CTES: Final[str] = """
                         THEN 100.0 * stats.zone_attempts
                              / nullif(stats.zone_attempts + stats.gap_attempts, 0) END
                        AS pff_zone_run_rate
-            FROM bronze.pff_season_rushing_summary AS stats
+            FROM bronze.{prefix}_rushing_summary AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_pressure AS (
-            SELECT stats.season, ids.player_id, stats.pressure_grades_pass AS pff_grade_pressure,
+            SELECT {keys}, ids.player_id, stats.pressure_grades_pass AS pff_grade_pressure,
                    stats.blitz_grades_pass AS pff_grade_blitz
-            FROM bronze.pff_season_passing_pressure AS stats
+            FROM bronze.{prefix}_passing_pressure AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_depth AS (
-            SELECT stats.season, ids.player_id, stats.deep_grades_pass AS pff_grade_deep,
+            SELECT {keys}, ids.player_id, stats.deep_grades_pass AS pff_grade_deep,
                    stats.short_grades_pass AS pff_grade_short,
                    stats.medium_grades_pass AS pff_grade_medium
-            FROM bronze.pff_season_passing_depth AS stats
+            FROM bronze.{prefix}_passing_depth AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_pocket AS (
-            SELECT stats.season, ids.player_id, stats.less_grades_pass AS pff_grade_quick,
+            SELECT {keys}, ids.player_id, stats.less_grades_pass AS pff_grade_quick,
                    stats.more_grades_pass AS pff_grade_long_pocket
-            FROM bronze.pff_season_time_in_pockets AS stats
+            FROM bronze.{prefix}_time_in_pockets AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         ), pff_scheme AS (
-            SELECT stats.season, ids.player_id,
+            SELECT {keys}, ids.player_id,
                    -- 2006 holds a dozen routes and 2007-2013 none: a season needs 1,000 routes
                    CASE WHEN sum(stats.zone_routes) OVER (PARTITION BY stats.season) >= 1000
                         THEN stats.zone_yprr END AS pff_yprr_zone,
                    CASE WHEN sum(stats.man_routes) OVER (PARTITION BY stats.season) >= 1000
                         THEN stats.man_yprr END AS pff_yprr_man
-            FROM bronze.pff_season_receiving_scheme AS stats
+            FROM bronze.{prefix}_receiving_scheme AS stats
             JOIN pff_ids AS ids ON ids.pff_id = CAST(stats.player_id AS VARCHAR)
-            WHERE stats.span = 'REG'
+            WHERE {where}
         )"""
+
+
+PFF_PLAYER_CTES: Final[str] = pff_player_ctes()
 PFF_PLAYER_JOINS: Final[str] = """
         LEFT JOIN pff_grades USING (season, player_id)
         LEFT JOIN pff_passing USING (season, player_id)
@@ -474,6 +487,71 @@ PFF_PLAYER_JOINS: Final[str] = """
         LEFT JOIN pff_depth USING (season, player_id)
         LEFT JOIN pff_pocket USING (season, player_id)
         LEFT JOIN pff_scheme USING (season, player_id)"""
+
+
+SCRIMMAGE_CTES: Final[str] = """scrimmage AS (
+            SELECT * FROM silver.plays
+            WHERE season_type = 'REG' AND play_type IN ('pass', 'run')
+              AND coalesce(two_point_attempt, 0) = 0
+        ), scrimmage_ftn AS (
+            -- FTN charts each play from 2022; one flag per play so the join cannot duplicate plays
+            SELECT scrimmage.*, charted.is_play_action
+            FROM scrimmage LEFT JOIN (
+                SELECT nflverse_game_id, nflverse_play_id, bool_or(is_play_action) AS is_play_action
+                FROM bronze.nfl_ftn_charting GROUP BY ALL
+            ) AS charted
+              ON charted.nflverse_game_id = scrimmage.game_id
+             AND charted.nflverse_play_id = scrimmage.play_id
+        )"""
+
+
+def situational_ctes(game_key: str = "", minimum: int = MIN_SITUATION_PLAYS) -> SqlText:
+    """The ``events`` and ``situational`` CTEs: a player's plays of his kind, and his rates over them.
+
+    With ``game_key=", game_id"`` there is one row per game rather than per season.
+    """
+    columns = f"{_EVENT_COLUMNS}{game_key}"
+    situation = partial(_situation, minimum=minimum)
+    return f"""events AS (
+            -- what each role is judged on: a quarterback's dropbacks, a runner's carries, a receiver's targets
+            SELECT season, coalesce(passer_player_id, rusher_player_id) AS player_id, 'QB' AS kind,
+                   {columns}
+            FROM scrimmage_ftn WHERE qb_dropback = 1 AND {_NOT_KNEEL_OR_SPIKE}
+            UNION ALL
+            SELECT season, rusher_player_id, 'RB', {columns}
+            FROM scrimmage_ftn
+            WHERE rush_attempt = 1 AND coalesce(qb_dropback, 0) = 0 AND {_NOT_KNEEL_OR_SPIKE}
+            UNION ALL
+            SELECT season, receiver_player_id, 'REC', {columns}
+            FROM scrimmage_ftn
+            WHERE pass_attempt = 1 AND receiver_player_id IS NOT NULL AND {_NOT_KNEEL_OR_SPIKE}
+              -- 2003-2008 name the target on completions only, so every rate would be inflated
+              AND season NOT BETWEEN 2003 AND 2008
+        ), situational AS (
+            SELECT season, player_id, kind{game_key},
+                   {situation("success", "down = 3", 100)} AS third_down_success_rate,
+                   {situation("epa", "yardline_100 <= 20")} AS red_zone_epa,
+                   {situation("success", "yardline_100 <= 20", 100)} AS red_zone_success_rate,
+                   {situation("epa", "qtr IN (2, 4) AND half_seconds_remaining <= 120")} AS two_minute_epa,
+                   -- air yards are empty before 2006 and on sacks and scrambles: avg() skips those
+                   100 * avg(CASE WHEN air_yards IS NOT NULL THEN CAST(air_yards >= 20 AS INTEGER) END) AS deep_rate,
+                   100 * avg(CASE WHEN pass_attempt = 1 THEN CAST(yards_gained >= 20 AS INTEGER) END)
+                       AS explosive_pass_rate,
+                   100 * avg(CASE WHEN complete_pass = 1 THEN CAST(yards_gained >= 20 AS INTEGER) END)
+                       AS explosive_catch_rate,
+                   {situation("shotgun", "TRUE", 100)} AS shotgun_rate,
+                   -- no-huddle and QB hits are charted inconsistently before 2006 (zero-filled, then partial)
+                   {situation("no_huddle", "season >= 2006", 100)} AS no_huddle_rate,
+                   {situation("qb_hit", "season >= 2006", 100)} AS qb_hit_rate,
+                   {situation("CAST(is_play_action AS INTEGER)", "is_play_action IS NOT NULL", 100)}
+                       AS play_action_rate,
+                   {situation("CAST(run_gap IN ('end', 'tackle') AS INTEGER)", "run_gap IS NOT NULL", 100)}
+                       AS outside_run_rate,
+                   {situation("CAST(pass_location = 'middle' AS INTEGER)", _LOCATED_SINCE_2006, 100)}
+                       AS middle_target_rate,
+                   sum(wpa) AS win_probability_added
+            FROM events GROUP BY ALL
+        )"""
 
 
 def player_season_select(pff: bool = False) -> SqlText:
@@ -529,20 +607,7 @@ def player_season_select(pff: bool = False) -> SqlText:
             JOIN team_game_totals AS t USING (season, week, team)
             WHERE p.season_type = 'REG'
             GROUP BY p.season, p.player_id
-        ), scrimmage AS (
-            SELECT * FROM silver.plays
-            WHERE season_type = 'REG' AND play_type IN ('pass', 'run')
-              AND coalesce(two_point_attempt, 0) = 0
-        ), scrimmage_ftn AS (
-            -- FTN charts each play from 2022; one flag per play so the join cannot duplicate plays
-            SELECT scrimmage.*, charted.is_play_action
-            FROM scrimmage LEFT JOIN (
-                SELECT nflverse_game_id, nflverse_play_id, bool_or(is_play_action) AS is_play_action
-                FROM bronze.nfl_ftn_charting GROUP BY ALL
-            ) AS charted
-              ON charted.nflverse_game_id = scrimmage.game_id
-             AND charted.nflverse_play_id = scrimmage.play_id
-        ), dropbacks AS (
+        ), {SCRIMMAGE_CTES}, dropbacks AS (
             SELECT season, coalesce(passer_player_id, rusher_player_id) AS player_id,
                    count(*) AS dropbacks,
                    avg(epa ORDER BY game_id, play_id) AS epa_per_dropback,
@@ -563,46 +628,7 @@ def player_season_select(pff: bool = False) -> SqlText:
                    count(*) FILTER (WHERE yardline_100 <= 20) AS red_zone_targets
             FROM scrimmage WHERE pass_attempt = 1 AND receiver_player_id IS NOT NULL
             GROUP BY ALL
-        ), events AS (
-            -- what each role is judged on: a quarterback's dropbacks, a runner's carries, a receiver's targets
-            SELECT season, coalesce(passer_player_id, rusher_player_id) AS player_id, 'QB' AS kind,
-                   {_EVENT_COLUMNS}
-            FROM scrimmage_ftn WHERE qb_dropback = 1 AND {_NOT_KNEEL_OR_SPIKE}
-            UNION ALL
-            SELECT season, rusher_player_id, 'RB', {_EVENT_COLUMNS}
-            FROM scrimmage_ftn
-            WHERE rush_attempt = 1 AND coalesce(qb_dropback, 0) = 0 AND {_NOT_KNEEL_OR_SPIKE}
-            UNION ALL
-            SELECT season, receiver_player_id, 'REC', {_EVENT_COLUMNS}
-            FROM scrimmage_ftn
-            WHERE pass_attempt = 1 AND receiver_player_id IS NOT NULL AND {_NOT_KNEEL_OR_SPIKE}
-              -- 2003-2008 name the target on completions only, so every rate would be inflated
-              AND season NOT BETWEEN 2003 AND 2008
-        ), situational AS (
-            SELECT season, player_id, kind,
-                   {_situation("success", "down = 3", 100)} AS third_down_success_rate,
-                   {_situation("epa", "yardline_100 <= 20")} AS red_zone_epa,
-                   {_situation("success", "yardline_100 <= 20", 100)} AS red_zone_success_rate,
-                   {_situation("epa", "qtr IN (2, 4) AND half_seconds_remaining <= 120")} AS two_minute_epa,
-                   -- air yards are empty before 2006 and on sacks and scrambles: avg() skips those
-                   100 * avg(CASE WHEN air_yards IS NOT NULL THEN CAST(air_yards >= 20 AS INTEGER) END) AS deep_rate,
-                   100 * avg(CASE WHEN pass_attempt = 1 THEN CAST(yards_gained >= 20 AS INTEGER) END)
-                       AS explosive_pass_rate,
-                   100 * avg(CASE WHEN complete_pass = 1 THEN CAST(yards_gained >= 20 AS INTEGER) END)
-                       AS explosive_catch_rate,
-                   {_situation("shotgun", "TRUE", 100)} AS shotgun_rate,
-                   -- no-huddle and QB hits are charted inconsistently before 2006 (zero-filled, then partial)
-                   {_situation("no_huddle", "season >= 2006", 100)} AS no_huddle_rate,
-                   {_situation("qb_hit", "season >= 2006", 100)} AS qb_hit_rate,
-                   {_situation("CAST(is_play_action AS INTEGER)", "is_play_action IS NOT NULL", 100)}
-                       AS play_action_rate,
-                   {_situation("CAST(run_gap IN ('end', 'tackle') AS INTEGER)", "run_gap IS NOT NULL", 100)}
-                       AS outside_run_rate,
-                   {_situation("CAST(pass_location = 'middle' AS INTEGER)", _LOCATED_SINCE_2006, 100)}
-                       AS middle_target_rate,
-                   sum(wpa) AS win_probability_added
-            FROM events GROUP BY ALL
-        ), ngs_passing AS (
+        ), {situational_ctes()}, ngs_passing AS (
             SELECT season, player_gsis_id AS player_id, avg_time_to_throw AS time_to_throw,
                    aggressiveness, expected_completion_percentage AS expected_completion_pct,
                    avg_air_yards_differential AS air_yards_differential,
@@ -813,40 +839,50 @@ PFF_FRANCHISES: Final[str] = """
             WHERE span = 'REG' AND season = (
                 SELECT max(season) FROM bronze.pff_season_team_stats_offense_overall_success)"""
 
-PFF_TEAM_CTES: Final[str] = f"""
+
+def pff_team_ctes(
+    prefix: str = "pff_season",
+    keys: str = "stats.season",
+    where: str = "stats.span = 'REG'",
+) -> SqlText:
+    """The PFF team CTEs, from the season tables or (``prefix="pff_week"``) the weekly ones."""
+    return f"""
         , pff_franchises AS ({PFF_FRANCHISES}
         ), pff_offense AS (
-            SELECT stats.season, franchises.team,
+            SELECT {keys}, franchises.team,
                    stats.points_per_drive AS pff_points_per_drive,
                    100 * stats.explosive_play_rate AS pff_explosive_play_rate,
                    100 * stats.third_down_conversion_rate AS pff_third_down_rate,
                    100 * stats.red_zone_conversion_rate AS pff_red_zone_rate,
                    stats.offensive_turnovers AS pff_offensive_turnovers
-            FROM bronze.pff_season_team_stats_offense_overall_success AS stats
-            JOIN pff_franchises AS franchises USING (team_id) WHERE stats.span = 'REG'
+            FROM bronze.{prefix}_team_stats_offense_overall_success AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_passing AS (
-            SELECT stats.season, franchises.team, stats.passer_rating AS pff_passer_rating,
+            SELECT {keys}, franchises.team, stats.passer_rating AS pff_passer_rating,
                    100 * stats.pressure_rate_against AS pff_pressure_rate_against
-            FROM bronze.pff_season_team_stats_offense_passing AS stats
-            JOIN pff_franchises AS franchises USING (team_id) WHERE stats.span = 'REG'
+            FROM bronze.{prefix}_team_stats_offense_passing AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_defense AS (
-            SELECT stats.season, franchises.team,
+            SELECT {keys}, franchises.team,
                    stats.points_per_drive_allowed AS pff_points_per_drive_allowed,
                    100 * stats.explosive_play_rate_allowed AS pff_explosive_play_rate_allowed,
                    stats.defensive_turnovers AS pff_defensive_turnovers
-            FROM bronze.pff_season_team_stats_defense_overall_success AS stats
-            JOIN pff_franchises AS franchises USING (team_id) WHERE stats.span = 'REG'
+            FROM bronze.{prefix}_team_stats_defense_overall_success AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_pass_defense AS (
-            SELECT stats.season, franchises.team,
+            SELECT {keys}, franchises.team,
                    stats.passer_rating_allowed AS pff_passer_rating_allowed,
                    100 * stats.pressure_rate AS pff_pressure_rate
-            FROM bronze.pff_season_team_stats_defense_passing AS stats
-            JOIN pff_franchises AS franchises USING (team_id) WHERE stats.span = 'REG'
+            FROM bronze.{prefix}_team_stats_defense_passing AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_run_defense AS (
-            SELECT stats.season, franchises.team, 100 * stats.stuff_rate AS pff_stuff_rate
-            FROM bronze.pff_season_team_stats_defense_rushing AS stats
-            JOIN pff_franchises AS franchises USING (team_id) WHERE stats.span = 'REG'
+            SELECT {keys}, franchises.team, 100 * stats.stuff_rate AS pff_stuff_rate
+            FROM bronze.{prefix}_team_stats_defense_rushing AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         )"""
+
+
+PFF_TEAM_CTES: Final[str] = pff_team_ctes()
 PFF_TEAM_JOINS: Final[str] = """
         LEFT JOIN pff_offense USING (season, team)
         LEFT JOIN pff_passing USING (season, team)

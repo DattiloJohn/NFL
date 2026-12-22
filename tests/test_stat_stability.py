@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.analysis import card_games
 from src.analysis import stat_stability as stability
+from src.players.season_cards import ALL_STATS
 
 
 def test_alpha_and_split_half_are_high_for_a_stable_trait_and_near_zero_for_noise() -> None:
@@ -235,3 +237,106 @@ def test_explosive_target_rate_counts_incompletions_as_targets(
 def test_team_sack_rate_is_counted_in_dropbacks_faced() -> None:
     assert stability.stat_definition("def_sack_rate", "team").unit == "dropback"
     assert stability.season_minimum_events("def_sack_rate", "team") <= 500
+
+
+def test_every_card_statistic_is_in_the_study_for_each_of_its_positions() -> None:
+    missing = [
+        (role, entry.stat)
+        for entry in ALL_STATS
+        for role in entry.roles
+        if card_games.study_name(entry.stat) not in stability.STATS
+        or role.lower() not in stability.STATS[card_games.study_name(entry.stat)].entities
+    ]
+    assert missing == []
+
+
+def test_a_card_statistic_uses_the_cards_values_and_skips_seasons_it_lacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    games = pd.DataFrame(
+        {
+            "player_id": ["a", "a", "b"],
+            "season": [2015, 2016, 2016],
+            "week": [1, 1, 1],
+            "game_id": ["x", "y", "z"],
+            "separation": [9.0, 3.0, None],
+        }
+    )
+    values = pd.DataFrame(
+        {
+            "player_id": ["a", "a", "b", "b"],
+            "season": [2016, 2017, 2016, 2017],
+            "stat": ["separation"] * 4,
+            "value": [3.0, 4.0, 2.0, 5.0],
+            "qualified": [True, True, False, True],
+            "complete": [True, True, True, True],
+        }
+    )
+    monkeypatch.setattr(stability, "card_game_table", lambda entity: games)
+    monkeypatch.setattr(stability, "card_season_table", lambda entity: values)
+
+    events = stability.load_events("separation", "wr")
+    assert events[["player_id", "season", "value"]].to_dict("records") == [
+        {"player_id": "a", "season": 2016, "value": 3.0}  # 2015: not on the card; b: no figure
+    ]
+    pairs = stability.season_to_season(["separation"], "wr", min_players=1)
+    assert pairs["players"].tolist() == [1]  # b was not qualified in 2016
+
+    values.loc[values["season"] == 2017, "complete"] = False
+    unfinished = stability.season_to_season(["separation"], "wr", min_players=1)
+    assert unfinished["players"].tolist() == [0]  # an unfinished season has no season value
+
+
+def test_game_figures_read_the_weekly_pff_tables() -> None:
+    players, teams = card_games.player_games_sql(True), card_games.team_games_sql(True)
+    assert "bronze.pff_week_passing_summary" in players and "bronze.pff_season_" not in players
+    assert "stats.span" not in players + teams
+    assert "bronze.pff_week_team_stats_defense_rushing" in teams
+    assert "bronze.pff_" not in card_games.player_games_sql(False) + card_games.team_games_sql(
+        False
+    )
+
+
+def test_a_card_statistic_has_one_next_season_path() -> None:
+    with pytest.raises(ValueError, match="season_to_season"):
+        stability.predictive_power(["carries"], "rb", "next_season")
+    assert stability.CARD_SECTIONS[("wr", "catch_rate")] == "Receiving"
+    assert ("rb", "catch_rate") not in stability.CARD_SECTIONS  # not on the RB card
+
+
+def test_league_trends_are_removed_from_next_season_correlations() -> None:
+    generator = np.random.default_rng(0)
+    season = np.repeat([2016, 2017, 2018, 2019], 50)
+    trend = 10.0 * (season - 2016)  # everyone rises together; players do not carry over
+    pairs = pd.DataFrame(
+        {"x": trend + generator.normal(size=200), "y": trend + generator.normal(size=200)},
+        index=pd.MultiIndex.from_arrays([np.arange(200), season], names=["player_id", "season"]),
+    )
+    result = stability.season_correlations(pairs)
+    dummies = pd.get_dummies(season).to_numpy(float)
+    residuals = [
+        value - dummies @ np.linalg.lstsq(dummies, value, rcond=None)[0]
+        for value in (pairs["x"].to_numpy(), pairs["y"].to_numpy())
+    ]
+    assert result["r"] > 0.95
+    assert abs(result["r_within"]) < 0.2
+    assert result["r_within"] == pytest.approx(np.corrcoef(*residuals)[0, 1])
+
+
+def test_a_league_trend_does_not_count_as_reliability() -> None:
+    generator = np.random.default_rng(0)
+    events = pd.DataFrame(
+        {
+            "player_id": np.repeat(np.arange(200), 10),
+            "season": np.repeat(np.repeat([2016, 2017, 2018, 2019], 50), 10),
+        }
+    )
+    events["value"] = 3.0 * (events["season"] - 2016) + generator.normal(size=2000)
+    curve = stability.reliability_curve(events, [10]).iloc[0]
+    items = events["value"].to_numpy().reshape(200, 10)
+    season = events["season"].to_numpy()[::10]
+    expected = items - pd.DataFrame(items).groupby(season).transform("mean").to_numpy()
+    assert curve["alpha"] > 0.95
+    assert abs(curve["alpha_within"]) < 0.5
+    assert curve["alpha_within"] == pytest.approx(stability.cronbach_alpha(expected))
+    assert curve["split_half_within"] == pytest.approx(stability.split_half_reliability(expected))

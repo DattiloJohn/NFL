@@ -22,6 +22,11 @@ interval, between a stat over a window and a target over a horizon: the player's
 a season against his next *N* games (a window and a horizon never share a game), or a whole season
 against the next one (consecutive seasons only).
 
+**Percentile-card statistics** (``card=True``): every statistic on the card that is not already
+counted above takes one game as one item (:mod:`src.analysis.card_games`), and its season value is
+the card's own, over the player-seasons the card calls qualified. A season in which the card holds no
+value for a statistic is skipped.
+
 Data limits written into the stat definitions, because they would otherwise make a stat look
 falsely stable: the source names no receiver on incomplete passes in 2003-2008 (so target stats
 skip those seasons), air yards and CPOE start in 2006, snap counts in 2013. Regular season only.
@@ -37,18 +42,23 @@ import argparse
 import math
 import sys
 from collections.abc import Sequence
-from typing import Final, Literal
+from functools import cache
+from typing import Any, Final, Literal, cast, get_args
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
+from src.analysis import card_games
+from src.players.season_cards import ALL_STATS, CardStat
+from src.players.stat_sources import stat_source
 from src.warehouse.database import connect
 
 Entity = Literal["qb", "rb", "wr", "te", "team"]
 Unit = Literal["dropback", "attempt", "carry", "target", "reception", "game", "play"]
 ReliabilityMethod = Literal["alpha", "split_half", "both"]
+CurveColumn = Literal["alpha", "split_half", "alpha_within", "split_half_within"]
 Horizon = int | Literal["next_season"]
 
 ENTITIES: Final[tuple[Entity, ...]] = ("qb", "rb", "wr", "te", "team")
@@ -147,6 +157,8 @@ class StatDefinition(BaseModel):
     side: Literal["offense", "defense"] = "offense"
     """For a team's play stat: whether the events are plays it ran or plays it faced."""
     definition: str = ""
+    card: bool = False
+    """A percentile-card statistic: ``value_sql`` names its column in the game-by-game table."""
 
 
 def _flag(condition: str) -> str:
@@ -206,9 +218,9 @@ _PASSING: Final[tuple[StatDefinition, ...]] = (
         "Sack rate",
         "dropback",
         _flag("p.sack = 1"),
-        _DROPBACK,
+        f"{_DROPBACK} AND coalesce(p.qb_scramble, 0) = 0",
         _QB,
-        "Share of his dropbacks that ended in a sack.",
+        "Sacks per pass attempt or sack, as on the card (scrambles are not counted).",
     ),
     _stat(
         "scramble_rate",
@@ -456,7 +468,7 @@ _GAMES: Final[tuple[StatDefinition, ...]] = (
         "game",
         "CAST(t.rushing_yards AS DOUBLE)",
         "TRUE",
-        _RB,
+        ("qb", "rb"),
         "Rushing yards in a game.",
     ),
     _stat(
@@ -568,13 +580,46 @@ _TEAMS: Final[tuple[StatDefinition, ...]] = (
         "Points the team scored in a game.",
     ),
 )
-STATS: Final[dict[str, StatDefinition]] = {
-    stat.name: stat for group in (_PASSING, _RUSHING, _RECEIVING, _GAMES, _TEAMS) for stat in group
-}
-if len(STATS) != sum(
-    map(len, (_PASSING, _RUSHING, _RECEIVING, _GAMES, _TEAMS))
-):  # pragma: no cover
+_PLAY_STATS: Final[tuple[StatDefinition, ...]] = (
+    *_PASSING,
+    *_RUSHING,
+    *_RECEIVING,
+    *_GAMES,
+    *_TEAMS,
+)
+
+
+def _card_definition(entry: CardStat) -> StatDefinition:
+    name = card_games.study_name(entry.stat)
+    label = "PPR points (season total)" if entry.stat == "ppr_points" else entry.label
+    if entry.stat.startswith("pff_") and "PFF" not in label:
+        label = f"{label} (PFF)"
+    return StatDefinition(
+        name=name,
+        label=label,
+        unit="game",
+        value_sql=name,
+        entities=tuple(cast(Entity, role.lower()) for role in entry.roles),
+        definition=f"{label}, as on the percentile card. By sample size one game is one item (that "
+        f"game's figure); a season is the card's value. Source: {stat_source(entry.stat)}.",
+        card=True,
+    )
+
+
+_CARD_ONLY: Final[tuple[StatDefinition, ...]] = tuple(
+    _card_definition(entry)
+    for entry in ALL_STATS
+    if card_games.study_name(entry.stat) not in {stat.name for stat in _PLAY_STATS}
+)
+STATS: Final[dict[str, StatDefinition]] = {stat.name: stat for stat in _PLAY_STATS + _CARD_ONLY}
+if len(STATS) != len(_PLAY_STATS) + len(_CARD_ONLY):  # pragma: no cover
     raise ValueError("a stat name is registered twice")
+CARD_SECTIONS: Final[dict[tuple[Entity, str], str]] = {
+    (cast(Entity, role.lower()), card_games.study_name(entry.stat)): entry.section
+    for entry in ALL_STATS
+    for role in entry.roles
+}
+"""The card section of a study stat, for each position whose card has it."""
 
 
 class UnknownStatError(KeyError):
@@ -658,8 +703,88 @@ def events_sql(stat: StatDefinition, entity: Entity, seasons: Sequence[int] | No
 def load_events(name: str, entity: Entity, seasons: Sequence[int] | None = None) -> pd.DataFrame:
     """The events of stat ``name`` for ``entity`` in game order: player_id, season, week, game_id, value."""
     stat = stat_definition(name, entity)
+    if stat.card:
+        return _card_events(stat, entity, seasons)
     with connect(read_only=True) as connection:
         return connection.execute(events_sql(stat, entity, seasons)).df()
+
+
+@cache
+def card_game_table(entity: Entity) -> pd.DataFrame:
+    """Every card statistic of ``entity`` game by game, read once per process."""
+    with connect(read_only=True) as connection:
+        return card_games.load_games(connection, entity)
+
+
+@cache
+def card_season_table(entity: Entity) -> pd.DataFrame:
+    """The card's season values of ``entity``, read once per process."""
+    with connect(read_only=True) as connection:
+        return card_games.load_season_values(connection, entity)
+
+
+def _card_events(
+    stat: StatDefinition, entity: Entity, seasons: Sequence[int] | None
+) -> pd.DataFrame:
+    games, values = card_game_table(entity), card_season_table(entity)
+    covered = values.loc[values["stat"] == stat.name, "season"].unique()
+    if seasons is not None:
+        covered = np.intersect1d(covered, list(seasons))
+    events = games.loc[
+        games["season"].isin(covered), ["player_id", "season", "week", "game_id", stat.value_sql]
+    ]
+    return events.rename(columns={stat.value_sql: "value"}).dropna(subset=["value"])
+
+
+def season_values(name: str, entity: Entity, seasons: Sequence[int] | None = None) -> pd.DataFrame:
+    """Each player-season's full-season ``value`` of ``name``, indexed by player_id and season.
+
+    A card statistic is the card's value for a qualified player-season of a finished season (an
+    unfinished one has smaller totals); any other is the mean of
+    its events, for player-seasons with :func:`season_minimum_events`.
+    """
+    if stat_definition(name, entity).card:
+        values = card_season_table(entity)
+        kept = values[(values["stat"] == name) & values["qualified"] & values["complete"]]
+        if seasons is not None:
+            kept = kept[kept["season"].isin(seasons)]
+        return kept.set_index(["player_id", "season"])[["value"]]
+    per_season = summarize(load_events(name, entity, seasons), ["player_id", "season"])
+    return per_season.loc[per_season["events"] >= season_minimum_events(name, entity), ["value"]]
+
+
+def next_season_pairs(this: pd.DataFrame, following: pd.DataFrame) -> pd.DataFrame:
+    """``x`` in season *s* beside ``y`` in season *s* + 1, from two :func:`season_values`."""
+    shifted = following.rename(columns={"value": "y"}).reset_index()
+    shifted["season"] -= 1
+    return this.rename(columns={"value": "x"}).join(
+        shifted.set_index(["player_id", "season"]), how="inner"
+    )
+
+
+def season_correlations(
+    pairs: pd.DataFrame, min_players: int = MIN_PLAYERS
+) -> dict[str, float | int]:
+    """Pearson r of ``x`` and ``y`` pairs (indexed with a season), pooled and without league trends.
+
+    ``r_within`` measures each value against the average of the players paired in its season, so a
+    stat that rose or fell for everyone no longer counts as carrying over.
+    """
+    season = pairs.index.get_level_values("season")
+    within = pd.DataFrame(
+        within_season(pairs[["x", "y"]].to_numpy(float), season.to_numpy()), columns=["x", "y"]
+    )
+    result: dict[str, float | int] = {"players": len(pairs)}
+    for suffix, frame, covariates in (
+        ("", pairs, 0),
+        ("_within", within, max(season.nunique() - 1, 0)),
+    ):
+        values = correlation_with_interval(
+            frame["x"].to_numpy(float), frame["y"].to_numpy(float), covariates
+        )
+        for name, value in zip(("r", "ci_low", "ci_high"), values, strict=True):
+            result[name + suffix] = value if len(pairs) >= min_players else float("nan")
+    return result
 
 
 def player_games_sql(entity: Entity, seasons: Sequence[int] | None = None) -> str:
@@ -722,6 +847,16 @@ def split_half_reliability(items: NDArray[np.float64]) -> float:
     return 2 * half_correlation / (1 + half_correlation)
 
 
+def within_season(values: NDArray[np.float64], season: NDArray[Any]) -> NDArray[np.float64]:
+    """Each column of ``values`` less its average over the rows of the same season.
+
+    This removes league trends: what is left is how a player compared with that season's others.
+    """
+    member = (season[:, None] == np.unique(season)).astype(float)
+    means: NDArray[np.float64] = member.T @ values / member.sum(axis=0)[:, None]
+    return np.asarray(values - member @ means, dtype=np.float64)
+
+
 def default_sample_sizes(unit: Unit, points: int = 60) -> list[int]:
     """An evenly spaced grid from 2 up to a season's worth of ``unit`` events."""
     grid = np.unique(np.round(np.linspace(2, DEFAULT_MAX_SAMPLE[unit], points)).astype(int))
@@ -737,14 +872,15 @@ def reliability_curve(
     """Reliability at each sample size from ``events`` (as returned by :func:`load_events`).
 
     At size *n*, the player-seasons with at least *n* events contribute their first *n*. Returns
-    ``n``, ``players``, ``alpha`` and ``split_half``; sizes with fewer than ``min_players``
-    player-seasons are dropped.
+    ``n``, ``players``, ``alpha`` and ``split_half``, and both again with league trends removed
+    (``_within``); sizes with fewer than ``min_players`` player-seasons are dropped.
     """
-    columns = ["n", "players", "alpha", "split_half"]
+    columns = ["n", "players", *get_args(CurveColumn)]
     sizes = sorted({int(size) for size in sample_sizes if size >= 2})
     if not sizes or events.empty:
         return pd.DataFrame(columns=columns)
     matrix, counts = _event_matrix(events, sizes[-1])
+    seasons = events.drop_duplicates(["player_id", "season"])["season"].to_numpy()  # matrix order
     rows = []
     for size in sizes:
         eligible = counts >= size
@@ -752,16 +888,15 @@ def reliability_curve(
         if players < min_players:
             continue
         items = matrix[eligible, :size]
-        rows.append(
-            {
-                "n": size,
-                "players": players,
-                "alpha": cronbach_alpha(items) if method in ("alpha", "both") else float("nan"),
-                "split_half": split_half_reliability(items)
-                if method in ("split_half", "both")
-                else float("nan"),
-            }
-        )
+        row: dict[str, float | int] = {"n": size, "players": players}
+        for suffix, table in (("", items), ("_within", within_season(items, seasons[eligible]))):
+            row["alpha" + suffix] = (
+                cronbach_alpha(table) if method in ("alpha", "both") else float("nan")
+            )
+            row["split_half" + suffix] = (
+                split_half_reliability(table) if method in ("split_half", "both") else float("nan")
+            )
+        rows.append(row)
     return pd.DataFrame(rows, columns=columns)
 
 
@@ -773,7 +908,7 @@ def stabilization(
     seasons: Sequence[int] | None = None,
     min_players: int = MIN_PLAYERS,
 ) -> pd.DataFrame:
-    """Reliability curves of ``stats`` for ``entity``: stat, unit, n, players, alpha, split_half."""
+    """Reliability curves of ``stats`` for ``entity``: stat, unit and :func:`reliability_curve`."""
     curves = []
     for name in stats:
         stat = stat_definition(name, entity)
@@ -781,14 +916,14 @@ def stabilization(
         sizes = sample_sizes if sample_sizes is not None else default_sample_sizes(stat.unit)
         curve = reliability_curve(events, sizes, method, min_players)
         curves.append(curve.assign(stat=name, unit=stat.unit))
-    columns = ["stat", "unit", "n", "players", "alpha", "split_half"]
+    columns = ["stat", "unit", "n", "players", *get_args(CurveColumn)]
     return (
         pd.concat(curves, ignore_index=True)[columns] if curves else pd.DataFrame(columns=columns)
     )
 
 
 def stabilization_point(
-    curves: pd.DataFrame, threshold: float = 0.5, method: Literal["alpha", "split_half"] = "alpha"
+    curves: pd.DataFrame, threshold: float = 0.5, method: CurveColumn = "alpha"
 ) -> pd.Series[float]:
     """Per stat, the smallest sample size whose ``method`` reliability reaches ``threshold`` (NaN: never)."""
     points: dict[str, float] = {}
@@ -802,14 +937,17 @@ def stabilization_point(
 # Prediction
 # ---------------------------------------------------------------------------
 def correlation_with_interval(
-    first: NDArray[np.float64], second: NDArray[np.float64]
+    first: NDArray[np.float64], second: NDArray[np.float64], covariates: int = 0
 ) -> tuple[float, float, float]:
-    """Pearson r of two paired arrays with a Fisher-z 95% interval (NaN below four pairs)."""
-    if first.size < 4 or first.std() == 0 or second.std() == 0:
+    """Pearson r of two paired arrays with a Fisher-z 95% interval (NaN below four pairs).
+
+    ``covariates`` counts what was already regressed out of both arrays; it widens the interval.
+    """
+    if first.size < 4 + covariates or first.std() == 0 or second.std() == 0:
         return float("nan"), float("nan"), float("nan")
     correlation = float(np.corrcoef(first, second)[0, 1])
     fisher_z = math.atanh(max(min(correlation, 0.999999), -0.999999))
-    half_width = Z_95 / math.sqrt(first.size - 3)
+    half_width = Z_95 / math.sqrt(first.size - 3 - covariates)
     return correlation, math.tanh(fisher_z - half_width), math.tanh(fisher_z + half_width)
 
 
@@ -862,20 +1000,6 @@ def paired_samples(
     )
 
 
-def _correlate(
-    paired: pd.DataFrame, min_window_events: int, min_horizon_events: int, min_players: int
-) -> dict[str, float | int]:
-    qualifying = paired[
-        (paired["x_events"] >= min_window_events) & (paired["y_events"] >= min_horizon_events)
-    ]
-    correlation, low, high = correlation_with_interval(
-        qualifying["x"].to_numpy(float), qualifying["y"].to_numpy(float)
-    )
-    if len(qualifying) < min_players:
-        correlation = low = high = float("nan")
-    return {"players": len(qualifying), "r": correlation, "ci_low": low, "ci_high": high}
-
-
 def predictive_power(
     stats: Sequence[str],
     entity: Entity,
@@ -891,8 +1015,12 @@ def predictive_power(
 
     With a number of games *N*, one row per window length in ``window_games`` (the player's first
     *K* games, then the next *N*). Returns ``stat``, ``target``, ``window``, ``horizon``,
-    ``players``, ``r``, ``ci_low`` and ``ci_high``.
+    ``players``, ``r``, ``ci_low`` and ``ci_high``, and ``r_within`` with its interval
+    (:func:`season_correlations`).
     """
+    named = (*stats, *([target] if target else []))
+    if horizon == "next_season" and any(stat_definition(name, entity).card for name in named):
+        raise ValueError("a card statistic's season is the card's value: use season_to_season")
     rows: list[dict[str, float | int | str]] = []
     games = None if horizon == "next_season" else load_player_games(entity, seasons)
     target_cache: dict[str, pd.DataFrame] = {}
@@ -908,7 +1036,11 @@ def predictive_power(
         windows: Sequence[int | None] = [None] if horizon == "next_season" else window_games
         for window in windows:
             paired = paired_samples(stat_events, target_events, horizon, window, games)
-            result = _correlate(paired, min_window_events, min_horizon_events, min_players)
+            kept = paired[
+                (paired["x_events"] >= min_window_events)
+                & (paired["y_events"] >= min_horizon_events)
+            ]
+            result = season_correlations(kept.set_index(["player_id", "season"]), min_players)
             rows.append(
                 {
                     "stat": name,
@@ -926,30 +1058,30 @@ def season_to_season(
     entity: Entity,
     target: str | None = None,
     seasons: Sequence[int] | None = None,
+    min_players: int = MIN_PLAYERS,
 ) -> pd.DataFrame:
-    """A full season of each stat against the next season (:func:`predictive_power` rows).
+    """A full season of each stat against the next season (:func:`predictive_power` columns).
 
-    Each stat needs a full season in its own unit (:func:`season_minimum_events`) so stats counted
-    in dropbacks, targets or games are compared on the same playing time. With ``target=None`` a
-    stat is compared with itself and needs the same minimum next season; otherwise ``target``
-    needs its own minimum next season.
+    What a full season is comes from :func:`season_values`, so stats counted in dropbacks, targets or
+    games are compared on the same playing time. With ``target=None`` a stat is compared with itself.
+    Adds :func:`season_correlations`' ``r_within`` and its interval.
     """
-    frames = []
+    rows = []
     for name in stats:
-        minimum = season_minimum_events(name, entity)
-        target_minimum = minimum if target is None else season_minimum_events(target, entity)
-        frames.append(
-            predictive_power(
-                [name],
-                entity,
-                "next_season",
-                target,
-                min_window_events=minimum,
-                min_horizon_events=target_minimum,
-                seasons=seasons,
-            )
+        target_name = target or name
+        pairs = next_season_pairs(
+            season_values(name, entity, seasons), season_values(target_name, entity, seasons)
         )
-    return pd.concat(frames, ignore_index=True)
+        rows.append(
+            {
+                "stat": name,
+                "target": target_name,
+                "window": "season",
+                "horizon": "next_season",
+                **season_correlations(pairs, min_players),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def main(argv: list[str] | None = None) -> int:

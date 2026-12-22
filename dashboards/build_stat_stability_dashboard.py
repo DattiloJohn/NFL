@@ -9,7 +9,8 @@ minutes; ``--reuse`` rebuilds the page from the last results without the warehou
     python -m dashboards.build_stat_stability_dashboard            # compute and build
     python -m dashboards.build_stat_stability_dashboard --reuse    # rebuild from the last data
 
-The page holds nflverse data only (no PFF subscription data).
+The page covers every percentile-card statistic, so it holds correlations computed from PFF
+subscription data: like the warehouse, it is not to be shared.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import json
 import math
 import warnings
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, get_args
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -37,6 +38,13 @@ DATA_PLACEHOLDER: Final = "__DATA__"
 DECIMALS: Final = 4
 """Decimals every correlation and reliability on the page is rounded to."""
 CORRELATION_FIELDS: Final[tuple[str, ...]] = ("r", "ci_low", "ci_high", "players")
+MEASURES: Final[tuple[stability.CurveColumn, ...]] = get_args(stability.CurveColumn)
+TREND_FIELDS: Final[tuple[str, ...]] = (
+    *CORRELATION_FIELDS,
+    "r_within",
+    "ci_low_within",
+    "ci_high_within",
+)
 DISPLAY_TIME_ZONE: Final = ZoneInfo("America/New_York")
 Data = dict[str, Any]
 
@@ -77,18 +85,20 @@ def stat_names(entity: stability.Entity) -> list[str]:
 def reliability(entity: stability.Entity) -> tuple[Data, Data]:
     """Each stat's reliability curves, and the sample sizes where they reach 0.5 and 0.7."""
     curves = stability.stabilization(stat_names(entity), entity, method="both")
-    by_stat = {
+    by_stat: Data = {
+        name: {"n": [], "players": [], **{measure: [] for measure in MEASURES}}
+        for name in stat_names(entity)
+    }
+    by_stat |= {
         str(stat): {
             "n": curve["n"].astype(int).tolist(),
-            "alpha": [rounded(value) for value in curve["alpha"]],
-            "split_half": [rounded(value) for value in curve["split_half"]],
             "players": curve["players"].astype(int).tolist(),
+            **{measure: [rounded(value) for value in curve[measure]] for measure in MEASURES},
         }
         for stat, curve in curves.groupby("stat", sort=False)
     }
     points: Data = {name: {} for name in by_stat}
-    methods: tuple[Literal["alpha", "split_half"], ...] = ("alpha", "split_half")
-    for method in methods:
+    for method in MEASURES:
         for level in (0.5, 0.7):
             crossings = stability.stabilization_point(curves, level, method=method)
             for stat, size in crossings.items():
@@ -101,7 +111,7 @@ def next_games(entity: stability.Entity) -> Data:
     predictions = stability.predictive_power(
         stat_names(entity), entity, horizon=stability.NEXT_GAMES_HORIZON
     )
-    fields = ["window", *CORRELATION_FIELDS]
+    fields = ["window", *TREND_FIELDS]
     return {
         str(stat): records(rows.dropna(subset=["r"]), fields)
         for stat, rows in predictions.groupby("stat", sort=False)
@@ -112,51 +122,38 @@ def next_season(entity: stability.Entity) -> Data:
     """Each stat over a full season against the next season's same stat and the entity's outcome."""
     names = stat_names(entity)
     results: Data = {
-        name: {"minimum": stability.season_minimum_events(name, entity)} for name in names
+        name: {
+            "minimum": None
+            if stability.STATS[name].card
+            else stability.season_minimum_events(name, entity)
+        }
+        for name in names
     }
     outcome = stability.SEASON_TARGETS[entity]
     for key, correlations in (
         ("same", stability.season_to_season(names, entity)),
         ("target", stability.season_to_season(names, entity, target=outcome)),
     ):
-        for record in records(correlations.dropna(subset=["r"]), ["stat", *CORRELATION_FIELDS]):
-            results[str(record["stat"])][key] = {f: record[f] for f in CORRELATION_FIELDS}
+        for record in records(correlations.dropna(subset=["r"]), ["stat", *TREND_FIELDS]):
+            results[str(record["stat"])][key] = {f: record[f] for f in TREND_FIELDS}
     return results
-
-
-def full_season_values(name: str, entity: stability.Entity) -> pd.DataFrame:
-    """Each player-season's value of ``name``, for seasons with its full-season minimum."""
-    events = stability.load_events(name, entity)
-    per_season = stability.summarize(events, ["player_id", "season"])
-    full = per_season[per_season["events"] >= stability.season_minimum_events(name, entity)]
-    return full[["value"]]
 
 
 def season_pairs(entity: stability.Entity) -> Data:
     """Every stat over a full season against every stat the next season: ``r[i][j]``."""
     names = stat_names(entity)
-    this_season: dict[str, pd.DataFrame] = {}
-    following: dict[str, pd.DataFrame] = {}
-    for name in names:
-        values = full_season_values(name, entity)
-        this_season[name] = values.rename(columns={"value": "x"})
-        shifted = values.rename(columns={"value": "y"}).reset_index()
-        shifted["season"] -= 1
-        following[name] = shifted.set_index(["player_id", "season"])
-    matrix: dict[str, list[list[object]]] = {field: [] for field in CORRELATION_FIELDS}
+    values = {name: stability.season_values(name, entity) for name in names}
+    matrix: dict[str, list[list[object]]] = {field: [] for field in TREND_FIELDS}
     for predictor in names:
-        row: dict[str, list[object]] = {field: [] for field in CORRELATION_FIELDS}
+        row: dict[str, list[object]] = {field: [] for field in TREND_FIELDS}
         for target in names:
-            pairs = this_season[predictor].join(following[target], how="inner")
-            r, low, high = stability.correlation_with_interval(
-                pairs["x"].to_numpy(float), pairs["y"].to_numpy(float)
+            cell = stability.season_correlations(
+                stability.next_season_pairs(values[predictor], values[target])
             )
-            enough = len(pairs) >= stability.MIN_PLAYERS
-            row["r"].append(rounded(r) if enough else None)
-            row["ci_low"].append(rounded(low) if enough else None)
-            row["ci_high"].append(rounded(high) if enough else None)
-            row["players"].append(len(pairs))
-        for field in CORRELATION_FIELDS:
+            for field in TREND_FIELDS:
+                value = cell[field]
+                row[field].append(value if field == "players" else rounded(value))
+        for field in TREND_FIELDS:
             matrix[field].append(row[field])
     return {"stats": names, **matrix}
 
@@ -172,7 +169,7 @@ def check_pairs_against_library(data: Data) -> None:
         outcome = stability.SEASON_TARGETS[entity]
         for stat, result in data["next_season"][entity].items():
             for key, target in (("same", stat), ("target", outcome)):
-                cell = {f: pairs[f][position[stat]][position[target]] for f in CORRELATION_FIELDS}
+                cell = {f: pairs[f][position[stat]][position[target]] for f in TREND_FIELDS}
                 expected = result.get(key)
                 if expected is None:
                     assert cell["r"] is None, (entity, stat, key, cell)
@@ -194,6 +191,13 @@ def compute() -> Data:
                 "definition": stability.STATS[row["name"]].definition,
             }
             for row in registry.to_dict("records")
+        },
+        "sections": {
+            entity: {
+                name: stability.CARD_SECTIONS.get((entity, name), "Not on the card")
+                for name in stat_names(entity)
+            }
+            for entity in stability.ENTITIES
         },
         "curves": {},
         "points": {},

@@ -1,7 +1,8 @@
 # NFL analysis
 
-A layered DuckDB warehouse of NFL data since 2000 (1999 loaded as burn-in) and a local analysis
-dashboard: table explorer, SQL editor, player and team percentile cards, player pages, games and standings.
+A layered DuckDB warehouse of NFL data since 2000 (1999 loaded as burn-in), a local analysis
+dashboard (table explorer, SQL editor, player and team percentile cards, player pages, games and
+standings) and a home-win prediction model run from a notebook (§10).
 It has the same structure as the MLB and NBA projects.
 
 ## 1. Quick start
@@ -18,6 +19,7 @@ python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and 
 python3 -m dashboards.build_stat_stability_dashboard       # optional, the Stat stability tab (a few minutes)
 python3 -m dashboards.build_nfl_analysis_dashboard         # export the snapshot and the page
 python3 -m dashboards.serve                                # http://localhost:8765/nfl_analysis_dashboard.html
+python3 -m jupyterlab src/notebooks/NFLModel.ipynb         # the home-win model (§10)
 ```
 
 `python3 -m src.warehouse.daily_update` runs the download, bronze, silver, PFF, gold and dashboard
@@ -68,7 +70,7 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 |---|---|
 | `NFL_WAREHOUSE` | Use another warehouse file, e.g. a scratch copy. |
 | `NFL_DUCKDB_THREADS` | DuckDB threads (`1` for bit-for-bit reproducible SQL). |
-| `NFL_N_JOBS` | Reserved for model training. |
+| `NFL_N_JOBS` | Parallel jobs in the model-family search (default 4). |
 
 ## 2. Layout
 
@@ -79,8 +81,10 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/pff/` | PFF: API client, API download and load, CSV load |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names) |
-| `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats |
-| `src/features/`, `src/modeling/`, `src/notebooks/` | Empty: analytics and ML are not built |
+| `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game |
+| `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs |
+| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `model_search.py`: model families; `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
+| `src/notebooks/` | `NFLModel.ipynb`: the home-win model |
 | `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
 | `config/` | LaunchAgents: the daily update and the weekly stability refresh |
 | `tests/` | Synthetic fixtures, no network |
@@ -135,7 +139,7 @@ differ for many passers because PFF's values have since changed.
 | bronze | One table per source, as received (`nfl_*`, `pff_*`; PFF API column names are in snake case) |
 | silver | Cleaned and conformed; no feature logic |
 | gold | Season aggregates and percentile cards |
-| platinum | Model-ready features (empty) |
+| platinum | Model-ready features (empty: the model builds its inputs in memory from silver, §10) |
 | meta | Build records, raw-file records, quality results |
 
 The grain of every silver and gold table is declared in `DERIVED_GRAINS`
@@ -289,7 +293,7 @@ about 14 s to the gold build.
 
 ## 7. Leakage notes for modelling
 
-Nothing here is a model feature yet. Before it becomes one:
+The rules any model input has to follow (the home-win model's inputs are listed in §10):
 
 * Gold tables are **whole-season** results. Never use them for a game of the same season.
 * Spread, total and moneyline are closing lines: benchmarks, not features.
@@ -362,10 +366,11 @@ rules (`[data-theme^="parchment"]` in the template) and differ in colors.
 ### Stat stability tab
 
 `python3 -m dashboards.build_stat_stability_dashboard` computes the numbers (read-only on the
-warehouse, a few minutes) and writes `dashboards/stat_stability_dashboard.html` and
-`stat_stability_data.json` (both ignored by git, nflverse data only). `--reuse` rebuilds the page
+warehouse, about 3 minutes and 4 GB of memory) and writes `dashboards/stat_stability_dashboard.html` and
+`stat_stability_data.json` (both ignored by git; they hold correlations computed from PFF data, so treat them like the warehouse and do not share them). `--reuse` rebuilds the page
 from the saved JSON. `build_nfl_analysis_dashboard` embeds the last built page in the **Stat
-stability** tab (an iframe that copies the parent's theme colors, so every theme works); with no
+stability** tab (an iframe that takes the parent page's colors, fonts, text size, headings, cards, fields and
+buttons, read from hidden sample controls, so every theme and setting applies to it); with no
 page the tab is left out. **The daily update does not rebuild it**; a second LaunchAgent does,
 Tuesdays at 8:00 Eastern (`config/com.nfl.weekly-stability.plist`, after Monday night's game):
 `python3 -m src.warehouse.weekly_update` recomputes the numbers, then rebuilds the page from the
@@ -386,27 +391,63 @@ season, registered in `src/analysis/stat_stability.py` with its unit (dropbacks,
 targets, receptions, games, plays). Entities are quarterbacks, running backs, wide receivers, tight
 ends and teams. A player-season belongs to the entity of his `gold.player_season.role` that season;
 this is a descriptive study, so the whole-season role is fine here and is not a feature for a model.
-Two-point tries, kneels, spikes and playoff games are out.
+Two-point tries, kneels, spikes and playoff games are out of the play-level stats.
+
+**Every percentile-card statistic is in the tab**, for each position that has it. Those already
+counted from single plays keep their play-level sample (some under another name: the card's "PPR per
+game" is the tab's "PPR points per game"; the tab's sack rate now divides by attempts plus sacks, as
+the card does). The rest take **one game as one item** (`src/analysis/card_games.py`): the card's
+formula over that game alone, or the source's weekly figure (Next Gen Stats, Pro Football
+Reference, PFF's `bronze.pff_week_*`). For those:
+
+- A season's value is the card's own, over player-seasons the card calls qualified (every team for
+  team stats), not the "full season of the stat's own unit" rule below. Each side of a "next season"
+  pair follows its own stat's rule, so a play-level target (PPR points per game) keeps its minimum
+  and may come from the current season.
+- A season in which the card holds no value for a statistic is skipped.
+- A game is a row of `silver.player_game`. Before 2013 there are no snap counts, and before 2009
+  (from 2003) no target on an incomplete pass, so a game without a catch or other stat has no row:
+  4-6% of running backs' and receivers' 2006-2008 PFF games are missing from the game samples. The
+  card's season values include them.
+- For a **total**, a season is exactly its games added up. For a **rate**, the sample-size and
+  first-K-games results describe the plain average of game figures, which is not the card's season
+  ratio: over qualified player-seasons the two correlate from about 0.5 (NGS rush efficiency) and
+  0.76 (RB elusive rating and yards per route run) up to 1.
+- Next Gen Stats publishes a week only for players above its own weekly minimum, so those game
+  samples lean toward heavy use.
+- Counting stats look stable within a few games mostly because starters and backups differ in playing
+  time, so read them as usage, not skill.
+- A total (say passing yards) stabilizes like its per-game average; "next season" compares the
+  card's totals, so games missed count; a season with games still to play is left out of "next
+  season" for these statistics.
+
+The tab's three views:
 
 - **Reliability by sample size**: Cronbach's alpha and Spearman-Brown split-half reliability of a
   player's first *n* events, over the player-seasons with at least *n* events; the page shows where
-  each curve reaches 0.5 and 0.7.
+  each curve reaches 0.5 and 0.7. A second version removes league trends (`within_season`): each
+  season's average is taken from every item position before computing it. First-K results have the
+  same two versions.
 - **First K games, next 8 games**: Pearson *r* (Fisher-z 95% interval) between a stat over a
   player's first K = 1, 2, 3, 4, 6, 8 games and the same stat over his next 8; only player-seasons
   with K + 8 games count, so a window and its horizon never share a game.
 - **A season, the next season**: the same stat, and the entity's outcome (QB EPA per dropback; RB, WR
   and TE PPR points per game; team point difference) one season later, for player-seasons with a
   full season of the stat's own unit in each (300 dropbacks, 280 attempts, 100 carries, 60 targets, 40
-  receptions, 10 games, 800 plays).
+  receptions, 10 games, 800 plays). Each next-season correlation is shown twice: pooled over all
+  seasons, and with league trends removed (`season_correlations`: both sides measured against the
+  average of the players paired in that season, with seasons - 1 taken from the interval's sample).
+  A stat that moved for everyone, such as shotgun rate, looks far steadier pooled.
 - A statistic a season cannot supply is skipped, not zeroed: target stats skip 2003-2008 (no receiver
   is named on incomplete passes), CPOE and air yards start in 2006, snap share in 2013. The current
-  season is partial and enters only where a player has the full-season minimum. PFF grades are not in
-  this tab.
+  season is partial and enters "next season" only for play-level stats, where a player has the
+  full-season minimum.
 
 The snapshot and page are local; nothing is hosted. The daily update (§1) refreshes the snapshot and
 the page (with the last built stability page inside it). They
 contain PFF's subscription data, so do not share or host them (a hosted copy must leave out
-`bronze.pff_*` and the PFF columns and card rows of the gold tables named in §6).
+`bronze.pff_*`, the PFF columns and card rows of the gold tables named in §6, and the Stat stability
+page with its `stat_stability_data.json`).
 
 ## 9. Checks
 
@@ -421,3 +462,95 @@ python3 -m src.warehouse.warehouse --validate    # tables present, documented an
 Quality gates run inside each build and roll it back on failure: games per finished season, no duplicate
 keys, play-by-play final scores match the schedule, team statistics match the sum of players (only
 the differences listed in §6 are allowed), and eleven well-known season totals are reproduced.
+
+## 10. Home-win model
+
+`src/notebooks/NFLModel.ipynb` predicts the home team's chance of winning. It has the MLB and NBA
+notebooks' structure: data and features, candidates chosen walk-forward by Brier score, a
+confirmation against Elo, calibration, input ablation, weights, model families with ROC curves, a
+moneyline backtest and upcoming games. Kernel **Python 3.12 (NFL)** (the framework Python), made
+with:
+
+```bash
+python3 -m ipykernel install --user --name nfl --display-name "Python 3.12 (NFL)"
+```
+
+The same from the command line:
+
+```bash
+python3 -m src.modeling.win_model --predict    # upcoming games
+python3 -m src.modeling.win_model --choose     # score every candidate on 2006-2015
+python3 -m src.modeling.win_model --confirm    # adopted model against Elo on 2016-2025
+python3 -m src.modeling.win_model --tune-elo   # Elo grid on 2001-2015
+```
+
+**Inputs** are built in memory from `silver` each run (read-only, about a second), so there is no
+warehouse table to keep fresh. Each uses games of earlier dates only (and who starts at
+quarterback). Those named `*_diff` are home minus away; `FEATURE_DESCRIPTIONS` in
+`src/features/game_features.py` defines each.
+
+| Inputs | Definition | Source |
+|---|---|---|
+| `elo_logit`, `home_field` | Elo (K 24, home 55 points, 50% reversion between seasons, margin multiplier) as log-odds; 0 at a neutral site | `silver.games` |
+| `point_margin_diff` | Exponentially weighted mean of a team's earlier games (half-life 8), across seasons | `silver.games` |
+| `off_*`, `def_*`, `turnover_margin_diff` | The same weighting | `silver.plays` (two-point tries, kneels, spikes left out) |
+| `qb_rating_diff` | The starter's EPA per dropback before the game, decayed (half-life 16 games) and shrunk to -0.05 with 150 dropbacks | `silver.plays` |
+| `qb_change_diff`, `qb_experience_diff` | Starter's rating minus the one the team has recently played with; log of his earlier dropbacks (history starts in 1999) | `silver.plays` |
+| `rest_diff` | Days since the team's last game that season (7 for its first), from game dates: the source's rest figure differs from them in 42 team-games | `silver.games` |
+| `division_game`, `is_playoffs`, `week` | Schedule | `silver.games` |
+
+The form half-lives and the quarterback prior were set by hand and never tuned.
+
+**Starters.** A played game uses whoever took the team's first dropback among quarterbacks and the
+listed starter (who may since have changed position). The listed name is sometimes stale, or the
+passer who played more: it is replaced in 113 team-games from 2000. An upcoming game uses the
+schedule's projection, which can be stale or wrong (a later week with none takes the latest one):
+`check_qb` flags a change from the team's last starter, and the notebook's `STARTERS` parameter
+corrects one, by the player's full name (`Michael Penix Jr.`).
+
+**Protocol.** 1999-2000 warm up, training from 2001. Elo parameters were chosen on 2001-2015 and the
+model on 2006-2015 (a finer `C` grid was added after a first pass put the best at its edge);
+2016-2025 confirms and informed no choice. Two data corrections (starters, rest) came after it had
+been seen: neither changes the chosen model, and together they made its 2016-2025 score slightly
+worse. Ties
+are dropped. Closing lines are the benchmark and never an input.
+
+**Result** (2016-2025, 2,750 games with a moneyline). Brier: closing market 0.2106, the adopted
+model (`all C=0.01`, logistic on 19 inputs) 0.2180, Elo 0.2223. The model beats Elo (paired 95%
+interval below zero, all 10 seasons) and **does not beat the market**. Betting it at the closing
+moneyline loses at every edge threshold but the highest, which breaks even on about 100 bets
+(±13% ROI); choosing the threshold on the season before returns -7% (±4.5%). The quarterback inputs
+matter most; boosted trees and other families do no better than the logistic. 2026 so far is better
+than the market, on too few games to mean anything.
+
+**Calibration.** On 2016-2025 the model leans to the home side (calibration intercept -0.11; some
+middle bins sit about two standard errors low), as home-field advantage fell after 2018. It has not
+been tuned on those seasons to correct this.
+
+**Not used:** injuries, snap counts, weather forecasts and PFF data.
+
+## 11. Sportsbook odds
+
+`src/odds/odds_api_pull.py` saves each book's moneyline 6, 5, 4, 3, 2 and 1 hours before every
+played kickoff since 2020, and at the close, from The Odds API (seven books, 10 credits a request;
+62,310 credits for the full pull on 2026-12-21). It writes `data/raw/odds_api/` (gitignored), not
+the warehouse, and resumes where it stopped. The key is read from `ODDS_API_KEY`, never a file.
+
+```bash
+python3 -m src.odds.odds_api_pull --dry-run    # plan and credit cost; no requests
+python3 -m src.odds.odds_api_pull              # spends credits
+```
+
+## 12. Betting page
+
+`dashboards/build_betting_dashboard.py` writes `dashboards/betting_dashboard.html` (gitignored),
+the NFL counterpart of the NBA betting dashboard, from `betting_dashboard_template.html`: six
+models' walk-forward home-win chances (§10) bet against the closing moneyline
+(`silver.game_lines`, from 2006; 136 played games have none). Tied games are a push. The page
+picks the bets in the browser; `place_bets` is the same rule in Python. It has no sportsbook or
+hour choice and no closing-line value, which need the odds of §11 (not pulled). It holds no PFF
+data.
+
+```bash
+python3 -m dashboards.build_betting_dashboard --report   # rebuild; print the default returns
+```
