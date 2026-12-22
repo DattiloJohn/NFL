@@ -237,13 +237,18 @@ def compute() -> Data:
     return data
 
 
-def write_page(data: Data) -> None:
-    """Write the page: the template with ``data`` in place of ``__DATA__``."""
+def page_html(data: Data) -> str:
+    """The template with ``data`` in place of ``__DATA__``."""
     template = TEMPLATE.read_text(encoding="utf-8")
     if template.count(DATA_PLACEHOLDER) != 1:
         raise ValueError(f"the template must hold {DATA_PLACEHOLDER} exactly once")
     shown = {**data, "refreshed": refreshed_label(str(data["built"]))}
-    page = template.replace(DATA_PLACEHOLDER, json.dumps(shown, separators=(",", ":")))
+    return template.replace(DATA_PLACEHOLDER, json.dumps(shown, separators=(",", ":")))
+
+
+def write_page(data: Data) -> None:
+    """Write the page."""
+    page = page_html(data)
     PAGE.write_text(page, encoding="utf-8")
     print(f"wrote {PAGE.name} ({len(page) // 1024} KB)")
 

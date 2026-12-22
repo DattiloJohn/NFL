@@ -226,7 +226,7 @@ def add_dropbacks(connection: duckdb.DuckDBPyConnection, count: int, **values: o
     connection.execute(
         "INSERT INTO silver.plays (season, season_type, game_id, play_id, play_type, qb_dropback, "
         f"passer_player_id, pass_attempt, {names}) "
-        f"SELECT 2024, 'REG', 'g', 1000 * {len(columns)} + play + random()::INT, 'pass', 1, 'p1', 1, {marks} "
+        f"SELECT 2024, 'REG', 'g', 1000 * {len(columns)} + play, 'pass', 1, 'p1', 1, {marks} "
         f"FROM range({count}) p(play)"
     )
 

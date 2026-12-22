@@ -1,10 +1,11 @@
-"""The README §1 update as one call: download changed files, rebuild the warehouse and dashboard.
+"""The README §1 update as one call: download changed files, rebuild warehouse and dashboard, publish.
 
 Each step is an existing module's ``main(argv)``. The first failure stops the run, so the tables
 and the dashboard after it stay as they were, and raises a macOS notification. The PFF step is
 optional: it refreshes the newest season from PFF's API, and its failure is reported without
 stopping the rest. It runs after silver (which gives it the games played) and before gold, which
-reads PFF's tables. Scheduled by ``config/com.nfl.daily-update.plist``.
+reads PFF's tables. The last two steps make the PFF-free copy of the dashboard and upload it to the
+hosted site (README §13). Scheduled by ``config/com.nfl.daily-update.plist``.
 
     python -m src.warehouse.daily_update
 """
@@ -19,7 +20,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
-from dashboards import build_nfl_analysis_dashboard
+from dashboards import build_hosted_site, build_nfl_analysis_dashboard, publish_hosted
 from src.core.config import get_logger
 from src.nflverse import fetch, load_bronze
 from src.pff import api_load
@@ -49,6 +50,8 @@ STEPS: Final[tuple[Step, ...]] = (
     Step(name="check", main=warehouse.main, arguments=("--check",)),
     Step(name="validate", main=warehouse.main, arguments=("--validate",)),
     Step(name="dashboard", main=build_nfl_analysis_dashboard.main),
+    Step(name="hosted copy", main=build_hosted_site.main),
+    Step(name="publish", main=publish_hosted.main, arguments=("--upload",)),
 )
 
 

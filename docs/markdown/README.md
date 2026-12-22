@@ -25,8 +25,8 @@ python3 -m jupyterlab src/notebooks/NFLModel.ipynb         # the home-win model 
 `python3 -m src.warehouse.daily_update` runs the download, bronze, silver, PFF, gold and dashboard
 commands above (not `serve`, the CSV load or the stability build), with `--check` and `--validate`
 before the dashboard export. The order is download, bronze, silver,
-PFF (`api_load --current`), gold, check, validate, dashboard: PFF needs today's games and gold
-reads today's PFF tables. The whole run takes about 10 minutes, nearly all of it the PFF step. If the PFF step fails you get a notification and the rest still runs
+PFF (`api_load --current`), gold, check, validate, dashboard, then the hosted copy and its upload
+(§13): PFF needs today's games and gold reads today's PFF tables. The whole run takes about 10 minutes, nearly all of it the PFF step. If the PFF step fails you get a notification and the rest still runs
 (gold then keeps the PFF tables it has).
 
 ### PFF API
@@ -443,11 +443,9 @@ The tab's three views:
   season is partial and enters "next season" only for play-level stats, where a player has the
   full-season minimum.
 
-The snapshot and page are local; nothing is hosted. The daily update (§1) refreshes the snapshot and
-the page (with the last built stability page inside it). They
-contain PFF's subscription data, so do not share or host them (a hosted copy must leave out
-`bronze.pff_*`, the PFF columns and card rows of the gold tables named in §6, and the Stat stability
-page with its `stat_stability_data.json`).
+The local snapshot and page contain PFF's subscription data, so never share or upload them. The
+daily update (§1) refreshes them (with the last built stability page inside). Only the filtered copy
+of §13 may be hosted.
 
 ## 9. Checks
 
@@ -554,3 +552,50 @@ data.
 ```bash
 python3 -m dashboards.build_betting_dashboard --report   # rebuild; print the default returns
 ```
+
+## 13. Hosting (Cloudflare)
+
+The NFL Analysis page at `https://nfl-analysis.data-dashboard.workers.dev`, set up like the baseball
+project's: a Worker (`dashboards/hosted/worker.js`) serves the page and Parquet files from the private
+R2 bucket `nfl-analysis`, only to requests with a valid Cloudflare Access token, and runs the page's
+"Ask AI" box on Workers AI. It does not host the betting page.
+
+**No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
+from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
+`stat` starts with `pff_`, or those statistics on Stat stability (41 of 158 tables, 524 MB, on
+2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. A warehouse
+copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
+of at most 2e-15 in three EPA and win-probability columns, identical percentiles).
+
+```bash
+python3 -m dashboards.build_hosted_site            # after the local dashboard is built
+python3 -m dashboards.publish_hosted               # the plan only
+python3 -m dashboards.publish_hosted --upload      # send it (rclone), then delete older versions
+cd dashboards/hosted && npx wrangler deploy        # only after a change to worker.js or wrangler.toml
+```
+
+**One-time setup** (the bucket and the Worker were created on 2026-12-22):
+
+1. R2 > Manage API tokens: a token with *Object Read & Write* on `nfl-analysis`.
+2. Its keys into the Keychain, typed at the prompts (never in a file):
+
+```bash
+security add-generic-password -U -s nfl-analysis-r2 -a R2_ACCOUNT_ID -T /usr/bin/security -w
+security add-generic-password -U -s nfl-analysis-r2 -a R2_ACCESS_KEY_ID -T /usr/bin/security -w
+security add-generic-password -U -s nfl-analysis-r2 -a R2_SECRET_ACCESS_KEY -T /usr/bin/security -w
+```
+
+3. Sign-in: the site is covered by the account-wide Access application "All Workers" (not the
+   baseball site's own application), so its policy decides who gets in. Its AUD tag is `ACCESS_AUD`
+   in `wrangler.toml`. Giving NFL Analysis its own application means putting that tag there and
+   deploying again. A Worker deployed without a tag answers 503 to anyone Access lets through.
+
+The daily update (§1) runs the build and the upload as its last two steps, so the hosted site follows
+the local dashboard each morning (about 0.5 GB sent). If either fails, the site keeps the previous
+data and the job raises its notification. It does not redeploy the Worker.
+
+The filter goes by name, so anything new that comes from PFF must keep the prefix (`pff_` tables,
+`pff_` columns, `pff_` stat names) or it is uploaded the next morning. In the log, rclone's
+`GetBucketVersioning ... AccessDenied` line during the old-version cleanup is harmless: the token may
+not read that bucket setting, and the delete still happens.
+

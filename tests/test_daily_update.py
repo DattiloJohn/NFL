@@ -19,6 +19,8 @@ def test_steps_run_in_the_readme_order() -> None:
         "check",
         "validate",
         "dashboard",
+        "hosted copy",
+        "publish",
     ]
 
 

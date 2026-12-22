@@ -1,0 +1,18 @@
+# Cloudflare Worker for the hosted NFL Analysis (README §13, dashboards/hosted/worker.js).
+# ACCESS_AUD comes from this site's own Cloudflare Access application (not baseball's). While it is empty the
+# Worker refuses every request.
+name = "nfl-analysis"
+main = "worker.js"
+compatibility_date = "2025-01-01"   # a date the installed wrangler is sure to know
+workers_dev = true           # the Worker itself refuses any request without a valid Access token (fail closed)
+
+[[r2_buckets]]
+binding = "DATA"
+bucket_name = "nfl-analysis"
+
+[ai]   # Workers AI runs the model behind the page's "Ask AI" box (worker.js, /api/ask)
+binding = "AI"
+
+[vars]
+ACCESS_TEAM_DOMAIN = "shiny-rice-9c84"   # "<team>" of https://<team>.cloudflareaccess.com
+ACCESS_AUD = "5aab94ff7fe83154cafb866ee6586c3225b83d4cdf5bb10259c58e5e8c47f00d"   # the NFL Access application's audience (AUD) tag

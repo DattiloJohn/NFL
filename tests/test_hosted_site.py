@@ -1,0 +1,111 @@
+"""The hosted copy holds nothing of PFF's, and only that folder can be uploaded."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pytest
+
+from dashboards import build_hosted_site as site
+from dashboards import publish_hosted as hosted
+from dashboards.build_nfl_analysis_dashboard import ColumnEntry, Manifest, TableEntry, export_type
+
+
+def table(directory: Path, name: str, select: str) -> TableEntry:
+    """A table file made by ``select`` and its manifest entry."""
+    path = directory / f"{name}.parquet"
+    with duckdb.connect() as connection:
+        connection.execute(f"COPY ({select}) TO '{path}' (FORMAT parquet)")
+        described = connection.execute(f"DESCRIBE SELECT * FROM read_parquet('{path}')").fetchall()
+        rows = connection.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchall()[0][0]
+    return TableEntry(
+        table=name,
+        schema_name=name.split(".")[0],
+        rows=rows,
+        bytes=path.stat().st_size,
+        range_read=False,
+        files=[path.name],
+        columns=[
+            ColumnEntry(name=r[0], type=export_type(r[1]), role="category", definition="d")
+            for r in described
+        ],
+    )
+
+
+@pytest.fixture
+def snapshot(tmp_path: Path) -> tuple[Manifest, Path]:
+    source = tmp_path / "source"
+    source.mkdir()
+    tables = [
+        table(source, "gold.player_season", "SELECT 1 AS season, 2.0 AS epa, 3.0 AS pff_grade"),
+        table(source, "gold.card", "SELECT * FROM (VALUES ('epa', 1), ('pff_yprr', 2)) t(stat, v)"),
+        table(source, "silver.games", "SELECT 1 AS game"),
+        table(source, "bronze.pff_week_grades", "SELECT 90 AS grade"),
+    ]
+    manifest = Manifest(
+        built="2026-12-22T00:00:00-05:00",
+        folder="snap",
+        games_through="12/20/2026",
+        total_bytes=sum(entry.bytes for entry in tables),
+        tables=tables,
+    )
+    return manifest, source
+
+
+def test_pff_tables_columns_and_card_rows_are_left_out(
+    snapshot: tuple[Manifest, Path], tmp_path: Path
+) -> None:
+    manifest, source = snapshot
+    result = site.filtered_snapshot(manifest, source, tmp_path / "out")
+    assert [t.table for t in result.tables] == ["gold.player_season", "gold.card", "silver.games"]
+    assert [c.name for c in result.tables[0].columns] == ["season", "epa"]
+    assert result.tables[1].rows == 1
+    assert result.total_bytes == sum(t.bytes for t in result.tables)
+    with duckdb.connect() as connection:
+        card = connection.execute(
+            f"SELECT stat FROM read_parquet('{tmp_path}/out/gold.card.parquet')"
+        ).fetchall()
+    assert card == [("epa",)]
+    assert (source / "bronze.pff_week_grades.parquet").exists()  # the local files stay
+
+
+def test_stat_stability_loses_pff_statistics_from_every_section() -> None:
+    data: dict[str, Any] = {
+        "stats": {"epa": {"label": "EPA"}, "pff_yprr": {"label": "YPRR"}},
+        "curves": {"wr": {"epa": [1], "pff_yprr": [2]}},
+        "season_pairs": {"wr": {"stats": ["pff_yprr", "epa"], "r": [[1.0, 0.2], [0.3, 0.9]]}},
+    }
+    assert site.without_pff_stats(data) == {
+        "stats": {"epa": {"label": "EPA"}},
+        "curves": {"wr": {"epa": [1]}},
+        "season_pairs": {"wr": {"stats": ["epa"], "r": [[0.9]]}},
+    }
+
+
+def test_an_upload_is_refused_while_the_folder_holds_pff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(site, "pff_left", lambda directory: ["bronze.pff_week_grades"])
+    with pytest.raises(RuntimeError, match="refusing to upload"):
+        hosted.build_plan(Path("unused"))
+
+
+def test_the_page_is_sent_last_and_keys_stay_off_the_command_line(tmp_path: Path) -> None:
+    plan = hosted.UploadPlan(
+        built="now",
+        folder="snap",
+        version="0" * 12,
+        page=hosted.UploadFile(key="page.html", size=1),
+        parquet=(),
+    )
+    commands = hosted.rclone_commands(plan, "bucket", tmp_path, tmp_path / "l", tmp_path / "p")
+    assert [command[1] for command in commands] == ["copy", "copyto"]
+    environment = hosted.rclone_environment(
+        {"R2_ACCOUNT_ID": "a", "R2_ACCESS_KEY_ID": "k", "R2_SECRET_ACCESS_KEY": "s3cret"}
+    )
+    assert environment["RCLONE_S3_SECRET_ACCESS_KEY"] == "s3cret"
+    assert "s3cret" not in " ".join(part for command in commands for part in command)
+    assert environment["PATH"] == hosted.TOOL_FOLDERS  # rclone is found under launchd too
+    listing = "v000000000000/\nv111111111111/\nnotes/\n"
+    assert hosted.stale_versions(listing, plan.version) == ["v111111111111"]
+    assert hosted.versioned_page('{"folder":"snap"}', "snap", "snap/v1") == '{"folder":"snap/v1"}'

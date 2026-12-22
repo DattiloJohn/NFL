@@ -21,3 +21,5 @@ dashboards/nfl_analysis_data.json
 dashboards/stat_stability_dashboard.html
 dashboards/stat_stability_data.json
 dashboards/betting_dashboard.html
+dashboards/hosted_site/
+.wrangler/

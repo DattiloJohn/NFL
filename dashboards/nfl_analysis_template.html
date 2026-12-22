@@ -79,12 +79,12 @@ h3 { font-size: calc(14px * var(--text-scale)); margin-bottom: 6px; }
 p { margin: 0 0 10px; max-width: 72ch; color: var(--ink-2); }
 code, pre, .mono { font-family: var(--mono); font-size: calc(12.5px * var(--text-scale)); }
 .eyebrow { font: 500 calc(11px * var(--text-scale))/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-.masthead { border-bottom: 1px solid var(--rule); padding-bottom: 14px; margin-bottom: 18px; display: grid; gap: 6px; }
+.masthead { border-bottom: 1px solid var(--rule); padding-bottom: 14px; margin-bottom: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .masthead p { margin: 0; }
-.facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: calc(13px * var(--text-scale)); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* The header facts are one row with no scroll bar: masthead() shrinks the text when it would not fit. */
+.facts { display: flex; align-items: baseline; gap: 1.4em; max-width: 100%; white-space: nowrap; font-size: calc(13px * var(--text-scale)); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .facts b { color: var(--ink); font-weight: 600; }
-.facts .times { flex-basis: 100%; display: grid; gap: 2px; }
-.facts .times > span { white-space: nowrap; }
+.facts .times { display: contents; }
 details.left-out { font-size: calc(13px * var(--text-scale)); color: var(--ink-2); }
 details.left-out summary { cursor: pointer; color: var(--accent); }
 details.left-out ul { margin: 6px 0 0; padding-left: 18px; }
@@ -127,11 +127,8 @@ table.data.health-table td:last-child { white-space: normal; min-width: 220px; }
 :root[data-theme^="parchment"] h3 { color: #554000; font-size: calc(16px * var(--text-scale)); }   /* brown is for what can be clicked */
 /* labels in sentence case, not tracked capitals; the line above the title goes */
 :root[data-theme^="parchment"] .eyebrow { font: 600 calc(13px * var(--text-scale))/1.3 var(--body); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
-:root[data-theme^="parchment"] .masthead > .eyebrow { display: none; }
 /* a short header, so the work starts higher: the facts in one line and Settings in the corner */
 :root[data-theme^="parchment"] .masthead { position: relative; justify-items: center; text-align: center; border-bottom: 0; gap: 4px; margin-bottom: 8px; }
-:root[data-theme^="parchment"] .masthead .facts .times { flex-basis: auto; display: flex; flex-wrap: wrap; gap: 4px 18px; }
-:root[data-theme^="parchment"] .masthead :is(.facts, .facts .times) { justify-content: center; justify-items: center; }
 :root[data-theme^="parchment"] .masthead :is(.settings, .left-out) { justify-self: center; text-align: left; }
 @media (min-width: 901px) { :root[data-theme^="parchment"] .masthead .settings { position: absolute; top: 0; right: 0; justify-self: end; z-index: 40; } }
 :root[data-theme^="parchment"] .masthead .settings[open] { box-shadow: 0 10px 28px rgba(85, 64, 0, 0.22); }
@@ -189,12 +186,12 @@ table.data.health-table td:last-child { white-space: normal; min-width: 220px; }
 /* the serif title; a heading font picked in Settings (set on the root element) takes its place */
 :root[data-theme="ember"]:not([style*="--display"]) h1 { font: 400 calc(34px * var(--text-scale))/1.15 "Newsreader", Georgia, serif; }
 :root[data-theme="ember"] .masthead { border-bottom: 0; }
-:root[data-theme="ember"] .facts { gap: 4px 8px; }
+:root[data-theme="ember"] .facts { gap: 0.6em; }
 :root[data-theme="ember"] .facts > span:not(.times) {
-  display: flex; align-items: baseline; gap: 6px; padding: 2px 10px; margin-top: 4px;
+  display: flex; align-items: baseline; gap: 0.45em; padding: 0.15em 0.75em; margin-top: 4px;
   background: var(--surface); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 999px;
 }
-:root[data-theme="ember"] .facts > span:not(.times) b { font: 400 calc(17px * var(--text-scale))/1.3 "Codystar", var(--mono); -webkit-text-stroke: 0.5px currentColor; }
+:root[data-theme="ember"] .facts > span:not(.times) b { font: 400 1.3em/1.3 "Codystar", var(--mono); -webkit-text-stroke: 0.5px currentColor; }
 :root[data-theme="ember"] .card { border-color: rgba(255, 255, 255, 0.07); border-radius: 18px; background: linear-gradient(180deg, #1d1a16, var(--surface) 120px); }
 :root[data-theme="ember"] .tabs { box-shadow: none; gap: 8px; padding-bottom: 2px; }
 :root[data-theme="ember"] .tabs button {
@@ -773,7 +770,6 @@ window.pageSettings = (() => {
 <body>
 <div class="app">
 <header class="masthead">
-  <div class="eyebrow">Warehouse snapshot · DuckDB → Parquet</div>
   <h1>NFL Analysis</h1>
   <div class="facts" id="facts"></div>
   <details class="left-out" id="left-out"></details>
@@ -1057,8 +1053,17 @@ const $ = id => document.getElementById(id);
     (DATA.last_checked ? `<span id="last-checked">Last checked ${esc(DATA.last_checked)}</span>` : "") +
     `</div>` +
     `<span><b>${DATA.tables.length}</b> tables</span>` +
-    `<span><b>${(rows / 1e6).toFixed(1)}M</b> rows</span>` +
-    `<span><b>${Math.round(DATA.total_bytes / 1e6)} MB</b> of Parquet</span>`;
+    `<span><b>${(rows / 1e6).toFixed(1)}M</b> rows</span>`;
+  const facts = $("facts");
+  const fit = () => {
+    facts.style.fontSize = "";
+    const room = facts.clientWidth / facts.scrollWidth;
+    if (room < 1) facts.style.fontSize = `${parseFloat(getComputedStyle(facts).fontSize) * room * 0.99}px`;
+  };
+  // the window's width, then the theme, fonts and text size set on the root element, then late web fonts
+  new ResizeObserver(() => requestAnimationFrame(fit)).observe(facts.parentElement);
+  new MutationObserver(fit).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "data-text"] });
+  document.fonts.addEventListener("loadingdone", fit);
   const out = DATA.left_out;
   $("left-out").hidden = !out.length;
   $("left-out").innerHTML = `<summary>${out.length} tables are not in the snapshot</summary><ul>` +
@@ -6403,7 +6408,8 @@ const ASK_NOTES = {
     "Exclude two-point tries with two_point_attempt = 0. Season type is REG or POST.",
   "gold.player_season": "holds one row per (season, player_id) of regular-season totals and rates; role is QB, RB, WR or TE.",
   "gold.player_season_card": "holds one row per (season, player_id, stat). Filter on stat; value is the number and percentile is 1-100, " +
-    "100 best. When ranking players keep only rows where qualified is true. PFF stats have stat names starting pff_.",
+    "100 best. When ranking players keep only rows where qualified is true." +
+    (DATA.tables.some(t => t.table.startsWith("bronze.pff")) ? " PFF stats have stat names starting " + "pff_." : ""),
   "gold.team_season_card": "holds one row per (season, team, stat) with value and percentile among that season's teams, 100 best.",
   "gold.player_stat_card": "holds one row per (season, player_id, stat_group, stat) for every statistic beyond the main card, " +
     "defenders, kickers and punters included; role is QB, RB, WR, TE, DL, LB, DB, K or P. stat_group 'box' is the box score (def_sacks, fg_made). " +
@@ -6429,7 +6435,8 @@ const ASK_ABOUT = {
   "gold.player_season": "one row per player per season: totals and rates",
   "gold.player_season_card": "one row per player, season and stat with percentiles",
   "gold.team_season_card": "one row per team, season and stat with percentiles",
-  "gold.player_stat_card": "every other player statistic (defense, kicking, punting, PFF splits), one row each with percentiles",
+  "gold.player_stat_card": "every other player statistic (defense, kicking, punting" +
+    (DATA.tables.some(t => t.table.startsWith("bronze.pff")) ? ", PFF splits" : "") + "), one row each with percentiles",
   "gold.team_stat_card": "every other team statistic, one row each with percentiles",
   "gold.stat_catalogue": "the statistics of the two stat card tables: role, group, label, direction",
   "gold.team_season": "one row per team per season: record, points, EPA per play",
