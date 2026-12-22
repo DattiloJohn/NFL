@@ -2,16 +2,26 @@
 # Install with: python3 -m pip install -r requirements.txt
 
 # --- Runtime ---
+catboost==1.2.10
 certifi==2025.4.26
 duckdb==1.5.4
+ipykernel==6.29.5
+jinja2==3.1.6
+lightgbm==4.6.0
+matplotlib==3.10.3
 numpy==2.2.6
 pandas==2.2.3
 pyarrow==20.0.0
 pydantic==2.13.5
 requests==2.32.3
+scikit-learn==1.6.1
+scipy==1.16.3
+xgboost==3.1.2
 
 # --- Development: tests, static type checking, linting/formatting ---
 mypy==2.3.1
+nbconvert==7.16.6
+nbformat==5.10.4
 pandas-stubs==2.2.3.250527
 pytest==9.1.1
 ruff==0.16.7
