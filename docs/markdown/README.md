@@ -621,7 +621,7 @@ of at most 2e-15 in three EPA and win-probability columns, identical percentiles
 ```bash
 python3 -m dashboards.build_hosted_site            # after the local dashboard is built
 python3 -m dashboards.publish_hosted               # the plan only
-python3 -m dashboards.publish_hosted --upload      # send it (rclone), then delete older versions
+python3 -m dashboards.publish_hosted --upload      # send it (rclone), then delete old versions
 cd dashboards/hosted && npx wrangler deploy        # only after a change to worker.js or wrangler.toml
 ```
 
@@ -644,6 +644,9 @@ security add-generic-password -U -s nfl-analysis-r2 -a R2_SECRET_ACCESS_KEY -T /
 The daily update (§1) runs the build and the upload as its last two steps, so the hosted site follows
 the local dashboard each morning (about 0.5 GB sent). If either fails, the site keeps the previous
 data and the job raises its notification. It does not redeploy the Worker.
+
+Each upload keeps the folder the page read until then and deletes older ones, so a tab opened before
+the last upload still works. One opened before two uploads says to reload.
 
 The filter goes by name, so anything new that comes from PFF must keep the prefix (`pff_` tables,
 `pff_` columns, `pff_` stat names) or it is uploaded the next morning. In the log, rclone's

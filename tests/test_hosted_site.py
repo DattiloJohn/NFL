@@ -108,4 +108,29 @@ def test_the_page_is_sent_last_and_keys_stay_off_the_command_line(tmp_path: Path
     assert environment["PATH"] == hosted.TOOL_FOLDERS  # rclone is found under launchd too
     listing = "v000000000000/\nv111111111111/\nnotes/\n"
     assert hosted.stale_versions(listing, plan.version) == ["v111111111111"]
+    assert hosted.stale_versions(listing, plan.version, "1" * 12) == []
+    assert hosted.LIVE_VERSION.findall('{"folder":"snap/v0123456789ab"}') == ["0123456789ab"]
+
+
+def test_the_folder_the_old_page_reads_survives_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    plan = hosted.UploadPlan(
+        built="now",
+        folder="snap",
+        version="2" * 12,
+        page=hosted.UploadFile(key="page.html", size=1),
+        parquet=(),
+    )
+    monkeypatch.setattr(hosted, "build_plan", lambda: plan)
+    monkeypatch.setattr(hosted, "r2_environment", lambda environment: {})
+    monkeypatch.setattr(hosted, "live_version", lambda bucket, environment: "1" * 12)
+    monkeypatch.setattr(hosted, "upload", lambda *arguments: calls.append(("upload",)))
+
+    def prune(*arguments: Any) -> list[str]:
+        calls.append(("prune", arguments[-1]))
+        return []
+
+    monkeypatch.setattr(hosted, "prune", prune)
+    assert hosted.main(["--upload"]) == 0
+    assert calls == [("upload",), ("prune", "1" * 12)]
     assert hosted.versioned_page('{"folder":"snap"}', "snap", "snap/v1") == '{"folder":"snap/v1"}'

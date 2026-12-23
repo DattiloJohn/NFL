@@ -1097,6 +1097,11 @@ function keepRecent(cache, used, budget, droppable) {
 
 const fileUrl = name => new URL(`${DATA.folder}/${encodeURIComponent(name)}`, location.href).href;
 
+// A hosted upload puts the files in a new folder, so a page opened before it can ask for ones since deleted.
+const fileError = (what, name, status) => new Error(status === 404
+  ? `${what} ${name}: the data was updated after this page was opened. Reload the page.`
+  : `${what} ${name} (HTTP ${status}).`);
+
 // A file marked range_read (tables too large to load whole) is never loaded whole: hyparquet and
 // DuckDB ask the server for the byte ranges of the columns they need. That needs a server that answers
 // Range requests (python -m dashboards.serve); Python's http.server sends the whole file instead.
@@ -1105,6 +1110,7 @@ function checkRangeSupport(name) {
   rangeSupport ||= fetch(fileUrl(name), { headers: { Range: "bytes=0-3" }, cache: "no-store" }).then(async r => {
     if (r.status === 206) { await r.arrayBuffer(); return; }
     r.body?.cancel();   // a server without ranges is sending the whole file: stop it
+    if (r.status === 404) throw fileError("Could not load", name, r.status);
     throw new Error("The largest tables are read a piece at a time, which this web server does not support. Open the page through python -m dashboards.serve (the dashboards launch configuration) instead of python -m http.server.");
   }).catch(e => { rangeSupport = null; throw e; });
   return rangeSupport;
@@ -1118,7 +1124,7 @@ async function rangeBuffer(name, byteLength) {
     byteLength,
     async slice(start, end = byteLength) {
       const r = await fetch(url, { headers: { Range: `bytes=${start}-${end - 1}` } });
-      if (r.status !== 206) throw new Error(`Could not read part of ${name} (HTTP ${r.status}).`);
+      if (r.status !== 206) throw fileError("Could not read part of", name, r.status);
       return r.arrayBuffer();
     },
   };
@@ -1127,7 +1133,7 @@ async function rangeBuffer(name, byteLength) {
 function fileBuffer(name) {
   if (!fileCache.has(name)) {
     fileCache.set(name, fetch(`${DATA.folder}/${encodeURIComponent(name)}`).then(r => {
-      if (!r.ok) throw new Error(`Could not load ${name} (HTTP ${r.status}).`);
+      if (!r.ok) throw fileError("Could not load", name, r.status);
       return r.arrayBuffer();
     }).catch(e => { fileCache.delete(name); throw e; }));
   }

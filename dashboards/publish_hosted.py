@@ -8,7 +8,9 @@ project's module of the same name.
 
 Each upload goes into its own folder, ``nfl_analysis_parquet/v<12 hex>/`` (a hash of the files'
 names, sizes and times), and the page is sent last with its embedded folder pointing there, so a
-file is never replaced in place. Older version folders are then deleted (``--keep-old`` skips that).
+file is never replaced in place. After the upload every version folder is deleted except the new one
+and the one the page read until now, so a tab left open across one update still finds its files
+(``--keep-old`` deletes nothing).
 The R2 keys come from the environment or, failing that, the macOS Keychain (service
 ``nfl-analysis-r2``), and reach ``rclone`` through its environment, never a command line:
 
@@ -45,6 +47,7 @@ KEYCHAIN_SERVICE: Final[str] = "nfl-analysis-r2"
 TOOL_FOLDERS: Final[str] = "/opt/homebrew/bin:/usr/local/bin"
 """Where Homebrew puts ``rclone``: the daily update's LaunchAgent has neither folder on its PATH."""
 VERSION_FOLDER: Final[re.Pattern[str]] = re.compile(r"v[0-9a-f]{12}/?")
+LIVE_VERSION: Final[re.Pattern[str]] = re.compile(r'"folder":"[^"]*/v([0-9a-f]{12})"')
 R2_NAMES: Final[tuple[str, ...]] = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 
 
@@ -217,20 +220,36 @@ def upload(plan: UploadPlan, bucket: str, directory: Path, environment: Mapping[
             subprocess.run(command, env=env, check=True)
 
 
-def stale_versions(listing: str, current: str) -> list[str]:
-    """The version folders in an ``rclone lsf --dirs-only`` listing other than ``v<current>``."""
+def live_version(bucket: str, environment: Mapping[str, str]) -> str | None:
+    """The version the bucket's page reads now; ``None`` before the first upload."""
+    page = subprocess.run(
+        ["rclone", "cat", f":s3:{bucket}/{PAGE.name}"],
+        env=rclone_environment(environment),
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+    ).stdout
+    found = LIVE_VERSION.search(page)
+    return found[1] if found else None
+
+
+def stale_versions(listing: str, *keep: str | None) -> list[str]:
+    """The version folders in an ``rclone lsf --dirs-only`` listing other than those in ``keep``."""
     names = [line.strip().rstrip("/") for line in listing.splitlines()]
-    return sorted(n for n in names if VERSION_FOLDER.fullmatch(n) and n != f"v{current}")
+    kept = {f"v{version}" for version in keep}
+    return sorted(n for n in names if VERSION_FOLDER.fullmatch(n) and n not in kept)
 
 
-def prune(plan: UploadPlan, bucket: str, environment: Mapping[str, str]) -> list[str]:
-    """Delete every version folder in the bucket other than ``plan``'s."""
+def prune(
+    plan: UploadPlan, bucket: str, environment: Mapping[str, str], previous: str | None
+) -> list[str]:
+    """Delete every version folder in the bucket other than ``plan``'s and ``previous``."""
     env = rclone_environment(environment)
     folder = f":s3:{bucket}/{plan.folder}"
     listed = subprocess.run(
         ["rclone", "lsf", "--dirs-only", folder], env=env, check=True, capture_output=True, text=True
     ).stdout
-    stale = stale_versions(listed, plan.version)
+    stale = stale_versions(listed, plan.version, previous)
     for name in stale:
         logger.info("deleting old version %s", name)
         subprocess.run(["rclone", "purge", f"{folder}/{name}"], env=env, check=True)
@@ -252,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print the plan; with ``--upload`` send it and delete the older versions."""
     parser = argparse.ArgumentParser(description="Plan or send the hosted NFL Analysis files")
     parser.add_argument("--upload", action="store_true", help="send the files (default: plan only)")
-    parser.add_argument("--keep-old", action="store_true", help="do not delete older versions")
+    parser.add_argument("--keep-old", action="store_true", help="delete no old version")
     arguments = parser.parse_args(argv)
     bucket = os.environ.get("R2_BUCKET", DEFAULT_BUCKET)
     plan = build_plan()
@@ -261,10 +280,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Dry run: nothing was sent. Add --upload to send it.")
         return 0
     environment = r2_environment(os.environ)
+    previous = live_version(bucket, environment)  # read before the new page replaces it
     upload(plan, bucket, site.HOSTED_DIRECTORY, environment)
     print(f"Uploaded v{plan.version}.")
     if not arguments.keep_old:
-        deleted = prune(plan, bucket, environment)
+        deleted = prune(plan, bucket, environment, previous)
         print(f"Deleted old versions: {', '.join(deleted) if deleted else 'none'}")
     return 0
 
