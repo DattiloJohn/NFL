@@ -4,15 +4,16 @@
 // It is the hosted counterpart of dashboards/serve.py: GET and HEAD only, single byte ranges answered with
 // 206 (the page reads the large tables a piece at a time), Cache-Control: no-store (a browser-cached copy
 // of a whole file once answered DuckDB's range check), and no /__state__ store, so the page keeps each viewer's
-// saved queries and charts in their own browser. Every request must carry a valid Cloudflare Access token for
-// this application (signature, issuer, audience and expiry are checked here), so a Worker whose Access
-// application is missing or switched off refuses everyone (fail closed).
+// saved queries and charts in their own browser. With PUBLIC_SITE = "yes" the page and its files are open to
+// anyone and there is no Ask AI (/api/ask answers 404). With any other value every request must carry a valid
+// Cloudflare Access token for this application (signature, issuer, audience and expiry are checked here), so a
+// Worker whose Access application is missing or switched off then refuses everyone (fail closed).
 //
 // The snapshot lives in one folder per upload, nfl_analysis_parquet/v<12 hex>/ (dashboards/publish_hosted.py
 // writes the page last, pointing at its folder), so a file is never replaced in place and an open tab keeps
 // reading the version it was loaded with.
 //
-// Bindings (wrangler.toml): DATA = the R2 bucket; AI = Workers AI; ACCESS_TEAM_DOMAIN = "<team>" of <team>.cloudflareaccess.com;
+// Bindings (wrangler.toml): DATA = the R2 bucket; AI = Workers AI (private site only); PUBLIC_SITE; ACCESS_TEAM_DOMAIN = "<team>" of <team>.cloudflareaccess.com;
 // ACCESS_AUD = the Access application's audience tag.
 
 const PAGE_KEY = "nfl_analysis_dashboard.html";
@@ -194,12 +195,13 @@ async function bodyOf(env, key, head, range) {
 }
 
 export async function handle(request, env, options = {}) {
-  if (!(await accessAllowed(request, env, options))) {
+  const open = env.PUBLIC_SITE === "yes";   // opt-in: any other value keeps the sign-in check
+  if (!open && !(await accessAllowed(request, env, options))) {
     const configured = teamOf(env.ACCESS_TEAM_DOMAIN) && audOf(env.ACCESS_AUD);
     return reply(configured ? 403 : 503, configured ? "Sign in required" : "Access is not configured");
   }
   const url = new URL(request.url);
-  if (url.pathname === ASK_PATH) return answer(request, env, url.origin);
+  if (url.pathname === ASK_PATH) return open ? reply(404, "Not found") : answer(request, env, url.origin);
   if (request.method !== "GET" && request.method !== "HEAD") return reply(405, "Read only", { Allow: "GET, HEAD" });
   const key = keyOf(url.pathname);
   if (!key) return reply(404, "Not found");   // includes /__state__: the page then keeps its lists in the browser

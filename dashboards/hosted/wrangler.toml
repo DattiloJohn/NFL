@@ -1,18 +1,21 @@
 # Cloudflare Worker for the hosted NFL Analysis (README §13, dashboards/hosted/worker.js).
-# ACCESS_AUD comes from this site's own Cloudflare Access application (not baseball's). While it is empty the
-# Worker refuses every request.
+# The site is public (PUBLIC_SITE = "yes"): a Cloudflare Access application for its address with a Bypass policy
+# lets everyone reach the Worker. To make it private again, remove that application, delete PUBLIC_SITE, restore
+# the [ai] binding and deploy. A private Worker refuses any request without a token for ACCESS_AUD (fail closed).
 name = "nfl-analysis"
 main = "worker.js"
 compatibility_date = "2025-01-01"   # a date the installed wrangler is sure to know
-workers_dev = true           # the Worker itself refuses any request without a valid Access token (fail closed)
+workers_dev = true
 
 [[r2_buckets]]
 binding = "DATA"
 bucket_name = "nfl-analysis"
 
-[ai]   # Workers AI runs the model behind the page's "Ask AI" box (worker.js, /api/ask)
-binding = "AI"
+# Workers AI runs the "Ask AI" box of a private site. A public site has none, so strangers cannot spend it.
+# [ai]
+# binding = "AI"
 
 [vars]
+PUBLIC_SITE = "yes"   # open to anyone, no sign-in
 ACCESS_TEAM_DOMAIN = "shiny-rice-9c84"   # "<team>" of https://<team>.cloudflareaccess.com
-ACCESS_AUD = "5aab94ff7fe83154cafb866ee6586c3225b83d4cdf5bb10259c58e5e8c47f00d"   # the NFL Access application's audience (AUD) tag
+ACCESS_AUD = "5aab94ff7fe83154cafb866ee6586c3225b83d4cdf5bb10259c58e5e8c47f00d"   # "All Workers" audience (AUD) tag; unused while public

@@ -6397,6 +6397,7 @@ const CLOUD = !["", "localhost", "127.0.0.1", "[::1]"].includes(location.hostnam
 if (CLOUD) {
   $("ask-title").textContent = "Ask an AI to write the query";
   $("ask-where").textContent = "Runs on Cloudflare Workers AI: your question, the table names and the chosen tables’ columns, definitions and listed values are sent to it.";
+  fetch("/api/ask").then(r => { if (r.status === 404) $("ask").hidden = true; }).catch(() => {});   // a public site has no Ask AI
 }
 const ASK_KEY = "nfl-analysis-ask-v1";
 const ASK_MODEL = "qwen2.5-coder:7b";

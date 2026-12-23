@@ -339,3 +339,21 @@ test("a model failure says why and a Worker without the model says so", async ()
   assert.match(JSON.parse(spent.body).error, /daily allocation used up/);
   assert.equal((await post(QUESTION, { AI: null })).status, 503);
 });
+
+test("a public site serves the page and files to anyone, read only, with no model", async () => {
+  const AI = makeModel();
+  const env = { PUBLIC_SITE: "yes", DATA: makeBucket(), AI };
+  const open = (path, init) => handle(new Request(`https://example.org${path}`, init), env, options);
+  assert.equal((await open("/")).status, 200);
+  assert.equal((await open(FILE, { headers: { Range: "bytes=0-9" } })).status, 206);
+  assert.equal((await open("/__state__")).status, 404);
+  assert.equal((await open("/__state__/saved-queries", { method: "PUT" })).status, 405);
+  const headers = { Origin: "https://example.org", "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": await token() };
+  assert.equal((await open("/api/ask", { headers })).status, 404);   // signed in or not
+  assert.equal((await open("/api/ask", { method: "POST", headers, body: JSON.stringify(QUESTION) })).status, 404);
+  assert.deepEqual(AI.calls, []);
+  for (const value of ["", "no", "true", "YES", undefined]) {
+    const closed = await handle(new Request("https://example.org/"), { ...ENV_BASE, PUBLIC_SITE: value, DATA: env.DATA }, options);
+    assert.equal(closed.status, 403, String(value));
+  }
+});

@@ -608,8 +608,8 @@ python3 -m dashboards.build_betting_dashboard --report   # rebuild; print the de
 
 The NFL Analysis page at `https://nfl-analysis.data-dashboard.workers.dev`, set up like the baseball
 project's: a Worker (`dashboards/hosted/worker.js`) serves the page and Parquet files from the private
-R2 bucket `nfl-analysis`, only to requests with a valid Cloudflare Access token, and runs the page's
-"Ask AI" box on Workers AI. It does not host the betting page.
+R2 bucket `nfl-analysis`. **The site is public: anyone with the address can view and download its data,
+without signing in**, and it has no "Ask AI" box. It does not host the betting page.
 
 **No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
@@ -636,10 +636,13 @@ security add-generic-password -U -s nfl-analysis-r2 -a R2_ACCESS_KEY_ID -T /usr/
 security add-generic-password -U -s nfl-analysis-r2 -a R2_SECRET_ACCESS_KEY -T /usr/bin/security -w
 ```
 
-3. Sign-in: the site is covered by the account-wide Access application "All Workers" (not the
-   baseball site's own application), so its policy decides who gets in. Its AUD tag is `ACCESS_AUD`
-   in `wrangler.toml`. Giving NFL Analysis its own application means putting that tag there and
-   deploying again. A Worker deployed without a tag answers 503 to anyone Access lets through.
+3. Sign-in: none. `PUBLIC_SITE = "yes"` in `wrangler.toml` makes the Worker serve anyone, and the Access
+   application `nfl-analysis - public` (Worker `nfl-analysis`, Bypass policy, Everyone) keeps the account-wide
+   "All Workers" sign-in from applying to it. Search engines are asked not to index it.
+
+**Making it private again:** delete that Access application (the address falls back to "All Workers"), delete
+`PUBLIC_SITE`, restore the `[ai]` binding in `wrangler.toml` and deploy. The Worker then requires a token for
+`ACCESS_AUD`, which must be the tag of the application covering the site, and "Ask AI" runs on Workers AI.
 
 The daily update (§1) runs the build and the upload as its last two steps, so the hosted site follows
 the local dashboard each morning (about 0.5 GB sent). If either fails, the site keeps the previous
