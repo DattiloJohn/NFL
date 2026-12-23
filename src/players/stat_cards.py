@@ -399,6 +399,7 @@ _BOX_LABELS: Final[Mapping[str, str]] = {
     "gwfg_blocked": "Game-winning field goals blocked", "def_tds": "Defensive TD",
     "def_fumbles": "Fumbles on defense", "def_2pt_atts": "Defensive 2-point attempts",
     "def_2pt_made": "Defensive 2-point returns scored",
+    "fantasy_points": "Fantasy points (no PPR)",   # nflverse standard scoring: nothing for a catch
 }  # fmt: skip
 
 

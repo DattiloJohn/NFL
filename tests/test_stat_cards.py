@@ -98,6 +98,7 @@ def test_formats_and_labels() -> None:
     assert stat_format("targets", True, 180.0) == ("int", 1.0)
     assert box_label("passing_20") == "Completions of 20+ yards"
     assert box_label("def_tds") == "Defensive TD"
+    assert box_label("fantasy_points") == "Fantasy points (no PPR)"
     assert box_label("fg_made_40_49") == "Field goals made, 40–49 yards"
     assert box_label("fg_missed_60_") == "Field goals missed, 60+ yards"
 
