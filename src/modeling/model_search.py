@@ -26,10 +26,12 @@ from sklearn.ensemble import (
 )
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.neural_network import MLPClassifier
-from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sports_core.model_lists import ModelSpec
+from sports_core.model_search import CLASSIFIER_SCORING, SearchSettings, make_search
 from xgboost import XGBClassifier
 
 from src.core.config import get_logger, get_settings
@@ -51,10 +53,15 @@ class SearchResult(BaseModel):
     cv_brier: dict[str, float]
     best_name: str
 
+    @property
+    def best_model_name(self) -> str:
+        """The winner, under the name the shared command reads."""
+        return self.best_name
 
-def _families() -> dict[str, tuple[Any, dict[str, list[Any]]]]:
-    """Each family's estimator and small search grid."""
-    return {
+
+def model_families() -> dict[str, ModelSpec]:
+    """Each family's estimator and small grid of settings, all of them tried."""
+    families: dict[str, tuple[Any, dict[str, list[object]]]] = {
         "LDA": (LinearDiscriminantAnalysis(solver="lsqr"), {"shrinkage": ["auto", 0.5]}),
         "Logistic": (LogisticRegression(max_iter=2000), {"C": [0.003, 0.01, 0.1, 1.0]}),
         "XGBoost": (
@@ -93,38 +100,41 @@ def _families() -> dict[str, tuple[Any, dict[str, list[Any]]]]:
             {"alpha": [1.0, 10.0]},
         ),
     }  # fmt: skip
+    return {name: _filled_and_scaled(*family) for name, family in families.items()}
 
 
-def _pipeline(estimator: Any) -> Pipeline:
-    """Median fill and standardise, keeping column names for the boosters."""
-    return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), estimator).set_output(
-        transform="pandas"
+def _filled_and_scaled(estimator: Any, grid: Mapping[str, list[object]]) -> ModelSpec:
+    """Median fill and standardise before the model, keeping column names for the boosters."""
+    pipeline = make_pipeline(
+        SimpleImputer(strategy="median"), StandardScaler(), estimator
+    ).set_output(transform="pandas")
+    step = pipeline.steps[-1][0]
+    return ModelSpec(
+        estimator=pipeline,
+        parameter_space={f"{step}__{key}": values for key, values in grid.items()},
+        search_iterations=None,
     )
 
 
-def run_all_models(features: pd.DataFrame, labels: pd.Series[int]) -> SearchResult:
-    """Tune, calibrate and rank every family on time-ordered training rows."""
+def run_all_models(
+    features: pd.DataFrame, labels: pd.Series[int], registry: Mapping[str, ModelSpec] | None = None
+) -> SearchResult:
+    """Tune, calibrate and rank every family (:func:`model_families`) on time-ordered rows."""
     folds = TimeSeriesSplit(n_splits=FOLDS)
-    n_jobs = get_settings().runtime.n_jobs
+    settings = SearchSettings(seed=SEED, n_jobs=get_settings().runtime.n_jobs)
     tuned: dict[str, Any] = {}
     cv_brier: dict[str, float] = {}
 
-    def search(name: str, estimator: Any, grid: Mapping[str, list[Any]]) -> None:
-        step = estimator.steps[-1][0]
-        found = GridSearchCV(
-            estimator,
-            {f"{step}__{key}": values for key, values in grid.items()},
-            cv=folds,
-            scoring="neg_brier_score",
-            n_jobs=n_jobs,
-        ).fit(features, labels)
+    def search(name: str, spec: ModelSpec) -> None:
+        found = make_search(spec, folds, CLASSIFIER_SCORING, settings).fit(features, labels)
         tuned[name], cv_brier[name] = found.best_estimator_, float(-found.best_score_)
         logger.info("  %-24s cross-validation Brier %.5f", name, cv_brier[name])
 
-    for name, (estimator, grid) in _families().items():
-        search(name, _pipeline(estimator), grid)
+    for name, spec in (registry if registry is not None else model_families()).items():
+        search(name, spec)
     members = [(name, tuned[name]) for name in BOOSTERS]
-    search(ENSEMBLE, make_pipeline(VotingClassifier(members, voting="soft")), {})
+    blend = make_pipeline(VotingClassifier(members, voting="soft"))
+    search(ENSEMBLE, ModelSpec(estimator=blend, parameter_space={}, search_iterations=None))
 
     models = {
         name: CalibratedClassifierCV(estimator, method="sigmoid", cv=folds).fit(features, labels)
