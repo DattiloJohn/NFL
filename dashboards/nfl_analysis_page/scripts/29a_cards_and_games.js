@@ -909,10 +909,8 @@ async function drawRoutes(ctx) {
 const GT_VIEWS = [["week", "Week"], ["standings", "Standings"], ["team", "Team history"], ["league", "League by season"]];
 const gt = { view: "week", season: null, week: null, game: null, team: null, token: 0 };
 
-async function startGames() {
-  if (!["silver.games", "silver.team_game", "silver.player_game", "gold.team_season"].every(t => TABLES.has(t))) return;
-  const box = $("games-card");
-  box.hidden = false;
+const GAMES_TABLES = ["silver.games", "silver.team_game", "silver.player_game", "gold.team_season"];
+function startGames() {
   $("gt-tabs").addEventListener("click", e => {
     const button = e.target.closest("[data-view]");
     if (button) { gt.view = button.dataset.view; showGames(); }
@@ -925,8 +923,7 @@ async function startGames() {
     const button = e.target.closest("[data-game]");
     if (button) { gt.game = button.dataset.game; showGames(); }
   });
-  box.addEventListener("toggle", () => { if (box.open) showGames(); });
-  if (box.open) showGames();
+  showGames();
 }
 
 async function showGames() {
@@ -1050,4 +1047,5 @@ if (CARD_TABLES.every(t => TABLES.has(t))) {
   tabs.register("card", () => { startCard(); return {}; }, { owns: params => params.has("player"), address: () => $("pc-season").value && cardAddress() });
   tabs.register("leaderboard", () => { startLeaderboard(); return {}; });
 } else for (const id of ["tab-card", "tab-leaderboard", "leaderboard-panel"]) $(id).remove();
-tabs.register("explorer", () => { startGames(); return {}; });
+if (GAMES_TABLES.every(t => TABLES.has(t))) tabs.register("games", () => { startGames(); return {}; });
+else { $("tab-games").remove(); $("games-panel").remove(); }
