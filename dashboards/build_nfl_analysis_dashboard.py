@@ -41,9 +41,9 @@ logger = get_logger(__name__)
 LOOK: Final[PageLook] = PageLook(
     short_name="nfl-analysis",
     title="NFL Analysis",
-    theme="parchment",
-    text_size=110,
-    past_first_themes=("system ember", "system ember"),
+    theme="parchment-dark",
+    text_size=125,
+    past_first_themes=("system ember", "system ember", "parchment"),
 )
 OWN_PAGE_FILES: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_page"
 """What the page has besides the shared one."""

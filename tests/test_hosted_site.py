@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 from pathlib import Path
 from typing import Any
 
@@ -124,7 +126,14 @@ def test_the_folder_the_old_page_reads_survives_the_upload(monkeypatch: pytest.M
     monkeypatch.setattr(hosted, "build_plan", lambda: plan)
     monkeypatch.setattr(hosted, "r2_environment", lambda environment: {})
     monkeypatch.setattr(hosted, "live_version", lambda bucket, environment: "1" * 12)
-    monkeypatch.setattr(hosted, "upload", lambda *arguments: calls.append(("upload",)))
+    labels: list[str | None] = []
+
+    def upload(*arguments: Any) -> None:
+        calls.append(("upload",))
+        labels.append(arguments[-1])
+
+    monkeypatch.setattr(hosted, "upload", upload)
+    monkeypatch.setattr(hosted, "time_label", lambda moment: "now")
 
     def prune(*arguments: Any) -> list[str]:
         calls.append(("prune", arguments[-1]))
@@ -133,4 +142,15 @@ def test_the_folder_the_old_page_reads_survives_the_upload(monkeypatch: pytest.M
     monkeypatch.setattr(hosted, "prune", prune)
     assert hosted.main(["--upload"]) == 0
     assert calls == [("upload",), ("prune", "1" * 12)]
+    assert hosted.main(["--upload", "--checked"]) == 0
+    assert labels == [None, "now"]  # only the daily update says the data was checked
     assert hosted.versioned_page('{"folder":"snap"}', "snap", "snap/v1") == '{"folder":"snap/v1"}'
+
+
+def test_the_daily_check_time_reaches_the_page_in_eastern_time() -> None:
+    winter = datetime.datetime(2026, 12, 24, 12, 14, tzinfo=datetime.UTC)
+    summer = datetime.datetime(2027, 7, 4, 16, 5, tzinfo=datetime.UTC)
+    assert hosted.time_label(winter) == "12/24/2026 7:14 AM EST"
+    assert hosted.time_label(summer) == "07/04/2027 12:05 PM EDT"
+    page = hosted.versioned_page('{"folder":"snap","n":1}', "snap", "snap/v1", "today")
+    assert json.loads(page) == {"folder": "snap/v1", "last_checked": "today", "n": 1}

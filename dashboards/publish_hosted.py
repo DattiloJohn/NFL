@@ -18,11 +18,14 @@ The R2 keys come from the environment or, failing that, the macOS Keychain (serv
 
     python -m dashboards.publish_hosted              # the plan only
     python -m dashboards.publish_hosted --upload     # send it, then delete older versions
+
+The daily update adds ``--checked``, which shows the time as "Last checked" at the top of the page.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import os
 import re
@@ -33,6 +36,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict
 
@@ -91,8 +95,18 @@ def snapshot_version(files: Mapping[str, Path]) -> str:
     return digest.hexdigest()[:12]
 
 
-def versioned_page(page_html: str, folder: str, remote_folder: str) -> str:
+def time_label(moment: datetime.datetime) -> str:
+    """``moment`` in Eastern time, as the page shows times: ``12/24/2026 7:14 AM EST``."""
+    eastern = moment.astimezone(ZoneInfo("America/New_York"))
+    return f"{eastern:%m/%d/%Y} {eastern.hour % 12 or 12}:{eastern:%M %p %Z}"
+
+
+def versioned_page(
+    page_html: str, folder: str, remote_folder: str, last_checked: str | None = None
+) -> str:
     """The page with its one embedded snapshot folder pointing at ``remote_folder``.
+
+    ``last_checked`` is the time shown as "Last checked"; without it the page shows none.
 
     Raises:
         ValueError: If the page does not hold the folder setting exactly once.
@@ -100,7 +114,8 @@ def versioned_page(page_html: str, folder: str, remote_folder: str) -> str:
     setting = f'"folder":"{folder}"'
     if page_html.count(setting) != 1:
         raise ValueError(f"expected {setting} once in the page: rebuild it, then upload")
-    return page_html.replace(setting, f'"folder":"{remote_folder}"')
+    checked = f',"last_checked":"{last_checked}"' if last_checked else ""
+    return page_html.replace(setting, f'"folder":"{remote_folder}"{checked}')
 
 
 def build_plan(directory: Path = site.HOSTED_DIRECTORY) -> UploadPlan:
@@ -195,7 +210,13 @@ def rclone_commands(
     ]
 
 
-def upload(plan: UploadPlan, bucket: str, directory: Path, environment: Mapping[str, str]) -> None:
+def upload(
+    plan: UploadPlan,
+    bucket: str,
+    directory: Path,
+    environment: Mapping[str, str],
+    last_checked: str | None = None,
+) -> None:
     """Send the plan with ``rclone``: the Parquet files first, then the page.
 
     Raises:
@@ -206,7 +227,10 @@ def upload(plan: UploadPlan, bucket: str, directory: Path, environment: Mapping[
     if shutil.which("rclone", path=env["PATH"]) is None:
         raise RuntimeError("rclone is not installed (brew install rclone), so nothing was sent")
     page_html = versioned_page(
-        (directory / PAGE.name).read_text(encoding="utf-8"), plan.folder, plan.remote_folder
+        (directory / PAGE.name).read_text(encoding="utf-8"),
+        plan.folder,
+        plan.remote_folder,
+        last_checked,
     )
     with tempfile.TemporaryDirectory() as scratch:
         listing, page = Path(scratch) / "files.txt", Path(scratch) / PAGE.name
@@ -272,6 +296,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plan or send the hosted NFL Analysis files")
     parser.add_argument("--upload", action="store_true", help="send the files (default: plan only)")
     parser.add_argument("--keep-old", action="store_true", help="delete no old version")
+    parser.add_argument(
+        "--checked", action="store_true", help='show the time as "Last checked" (daily update)'
+    )
     arguments = parser.parse_args(argv)
     bucket = os.environ.get("R2_BUCKET", DEFAULT_BUCKET)
     plan = build_plan()
@@ -281,7 +308,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     environment = r2_environment(os.environ)
     previous = live_version(bucket, environment)  # read before the new page replaces it
-    upload(plan, bucket, site.HOSTED_DIRECTORY, environment)
+    checked = time_label(datetime.datetime.now(datetime.UTC)) if arguments.checked else None
+    upload(plan, bucket, site.HOSTED_DIRECTORY, environment, checked)
     print(f"Uploaded v{plan.version}.")
     if not arguments.keep_old:
         deleted = prune(plan, bucket, environment, previous)

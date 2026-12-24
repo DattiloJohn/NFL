@@ -51,7 +51,7 @@ STEPS: Final[tuple[Step, ...]] = (
     Step(name="validate", main=warehouse.main, arguments=("--validate",)),
     Step(name="dashboard", main=build_nfl_analysis_dashboard.main),
     Step(name="hosted copy", main=build_hosted_site.main),
-    Step(name="publish", main=publish_hosted.main, arguments=("--upload",)),
+    Step(name="publish", main=publish_hosted.main, arguments=("--upload", "--checked")),
 )
 
 

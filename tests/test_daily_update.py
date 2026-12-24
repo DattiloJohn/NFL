@@ -22,6 +22,7 @@ def test_steps_run_in_the_readme_order() -> None:
         "hosted copy",
         "publish",
     ]
+    assert daily_update.STEPS[-1].arguments == ("--upload", "--checked")
 
 
 @pytest.mark.parametrize(
