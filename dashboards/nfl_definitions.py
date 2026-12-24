@@ -351,6 +351,8 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "value": "The season's value; rates are percents. Statistics not charted that season have no row.",
         "pool_size": "Qualified players of the season and position with a value.",
         "percentile": "1-100 against the qualified pool; 100 is best (highest where neither direction is better). Empty without a pool.",
+        "pff_position": "PFF: the season's defensive position, ED (edge), DI (interior line), LB (off-ball), CB or S. Empty for others and before 2006.",
+        "pff_percentile": "PFF: as percentile, against the qualified of the same season and pff_position.",
     },
     "gold.team_stat_card": {
         "wins": "Regular-season wins.",

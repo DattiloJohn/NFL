@@ -120,6 +120,15 @@ def template_functions(*names: str) -> str:
     return "\n".join(sources)
 
 
+def pff_kind_helpers() -> str:
+    """The page's PFF position kinds and the helpers its card queries read them with."""
+    start = TEMPLATE.index("const PFF_KINDS")
+    lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
+    wanted = ("const baseRole", "const roleFilter", "const playerCardTable")
+    kinds = lines[: lines.index("const hasPffPositions")]
+    return kinds + "".join(f"{line}\n" for line in lines.splitlines() if line.startswith(wanted))
+
+
 def run_script(script: str, tmp_path: Path) -> Any:
     """What the script prints, run by node and read as JSON."""
     path = tmp_path / "script.mjs"
@@ -812,10 +821,12 @@ console.log(JSON.stringify([shown, both, cardAddress()]));"""
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_card_holds_every_statistic_the_main_ones_first(tmp_path: Path) -> None:
     """The page's own query, run by DuckDB: no menu picks a set, and another player's rows stay out."""
-    script = f"""{template_functions("cardSql")}
+    script = f"""{pff_kind_helpers()}{template_functions("cardSql")}
 const hasMainCard = role => role === "QB", hasStatCards = () => true;
-console.log(JSON.stringify(["QB", "K"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
-    quarterback, kicker = run_script(script, tmp_path)
+console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
+    quarterback, kicker, edge = run_script(script, tmp_path)
+    assert "pff_position = 'ED'" in edge and "s.role = 'DL'" in edge
+    assert "pff_percentile AS percentile" in edge
     with duckdb.connect() as connection:
         connection.execute("""
             CREATE SCHEMA gold;

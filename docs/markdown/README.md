@@ -264,6 +264,12 @@ about 14 s to the gold build.
 | `pff_summary` | PFF's season summaries by position, plus the measures only its per-position tables add (WAR, rates over expected, win rates) |
 | other `pff_*` | PFF's split tables: passing by depth, pressure, concept and time to throw; receiving by depth, concept, coverage and matchup; rushing by direction; blocking; coverage by scheme and in the slot; pass-rush productivity; team offense, defense and run direction. `passing_detail_stats` (repeats the others) and `coverage_stats_versus` (one row per receiver and defender) are not used, nor any `*_rank` column |
 
+* **PFF positions.** Defender rows of `gold.player_stat_card` also hold `pff_position` (ED, DI, LB,
+  CB, S: the season's value in `bronze.pff_week_defense_summary`, 2006 on) and `pff_percentile`, ranked
+  within it. The local card and leaderboard offer them as **PFF edge rushers**, interior linemen,
+  off-ball linebackers, cornerbacks and safeties, beside DL, LB and DB. 542 of 14,936 qualified
+  defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
+  Whole-season, so never a model feature for a game of that season.
 * **Positions.** QB, RB, WR, TE and TEAM keep their main card; these rows add to it (box columns the
   main card already shows are left out). DL, LB and DB (nflverse position groups, which often list
   edge rushers as LB), K and P have cards only here, and no player page.

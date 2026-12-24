@@ -279,3 +279,23 @@ def test_a_defender_is_credited_with_games_he_only_took_snaps_in(
     ).fetchall()
     # his team (KC) has played two games; another team's three do not count against him
     assert held == [(2, True)]
+
+
+def test_defenders_are_also_ranked_within_their_pff_position(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    for player, position, sacks in (("end", "DL", 2.0), ("backer", "LB", 1.0)):
+        add_week(connection, 2024, 1, player, position, position, def_sacks=sacks)
+    connection.execute("INSERT INTO silver.players VALUES ('end', NULL, '1'), ('backer', NULL, '2')")
+    connection.execute(
+        "CREATE TABLE bronze.pff_week_defense_summary AS "
+        "SELECT 2024 AS season, * FROM (VALUES (1, 'ED'), (2, 'ED')) AS t(player_id, position)"
+    )
+
+    build_stat_cards(connection, QUALIFYING_MINIMUMS, FRANCHISES)
+
+    ranked = connection.execute(
+        "SELECT player_id, percentile, pff_position, pff_percentile FROM gold.player_stat_card "
+        "WHERE stat = 'def_sacks' ORDER BY player_id"
+    ).fetchall()
+    assert ranked == [("backer", 50, "ED", 25), ("end", 50, "ED", 75)]
