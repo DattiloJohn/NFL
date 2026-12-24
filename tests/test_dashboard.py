@@ -1,4 +1,4 @@
-"""The builder, the definitions, the server's ranges and the page's script."""
+"""The builder, the definitions, the server and the page's script."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import duckdb
 import pytest
 
+from dashboards import serve
 from dashboards.build_nfl_analysis_dashboard import (
     OWN_PAGE_FILES,
     Manifest,
@@ -22,7 +24,6 @@ from dashboards.build_nfl_analysis_dashboard import (
 )
 from dashboards.nfl_definitions import column_definition, table_definitions
 from dashboards.page_builder import render_page
-from dashboards.serve import byte_range
 from src.nflverse.fetch import DICTIONARIES
 
 TEMPLATE = template()
@@ -779,12 +780,12 @@ def test_column_types(column_type: str, role: str, exported: str) -> None:
     assert (column_role(column_type), export_type(column_type)) == (role, exported)
 
 
-def test_byte_range() -> None:
-    assert byte_range("bytes=0-9", 100) == (0, 9)
-    assert byte_range("bytes=-10", 100) == (90, 99)
-    assert byte_range("bytes=0-1,5-6", 100) is None
-    with pytest.raises(ValueError):
-        byte_range("bytes=200-", 100)
+def test_the_server_shows_the_dashboards_and_keeps_the_saved_lists() -> None:
+    with mock.patch.object(serve, "serve_folder", return_value=0) as started:
+        assert serve.main([]) == 0
+    folder, state_dir = started.call_args.args
+    assert folder == Path(serve.__file__).parent
+    assert state_dir.parts[-2:] == ("data", "dashboard_state")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
