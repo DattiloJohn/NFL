@@ -299,3 +299,31 @@ def test_defenders_are_also_ranked_within_their_pff_position(
         "WHERE stat = 'def_sacks' ORDER BY player_id"
     ).fetchall()
     assert ranked == [("backer", 50, "ED", 25), ("end", 50, "ED", 75)]
+
+
+def test_defenders_have_a_public_position_from_2024(connection: duckdb.DuckDBPyConnection) -> None:
+    connection.execute(
+        "CREATE TABLE bronze.nfl_players AS SELECT * FROM (VALUES "
+        "('end', 'DE', 'EDGE'), ('rusher', 'LB', 'EDGE'), ('gunner', 'CB', 'PLGN'), "
+        "('safety', 'SAF', 'MLB'), ('general', 'DB', NULL)) AS t(gsis_id, position, ngs_position)"
+    )
+    groups = {"end": "DL", "rusher": "LB", "gunner": "DB", "safety": "DB", "general": "DB"}
+    for sacks, (player, group) in enumerate(groups.items(), start=1):
+        for season in (2004, 2024):
+            add_week(connection, season, 1, player, group, group, def_sacks=float(sacks))
+
+    build_stat_cards(connection, QUALIFYING_MINIMUMS, FRANCHISES)
+
+    query = (
+        "SELECT player_id, detail_position, detail_percentile FROM gold.player_stat_card "
+        "WHERE stat = 'def_sacks' AND season = ? ORDER BY player_id"
+    )
+    assert connection.execute(query, [2024]).fetchall() == [
+        ("end", "ED", 25),
+        ("general", None, None),
+        ("gunner", "CB", 50),  # a special teams spot: his listed position
+        ("rusher", "ED", 75),
+        ("safety", "S", 50),  # a safety lined up in the box
+    ]
+    # his latest position says nothing sure of an earlier season
+    assert {row[1:] for row in connection.execute(query, [2004]).fetchall()} == {(None, None)}

@@ -53,6 +53,8 @@ SKILL: Final[tuple[str, ...]] = ("QB", "RB", "WR", "TE")
 CATCHERS: Final[tuple[str, ...]] = ("RB", "WR", "TE")
 DEFENSE: Final[tuple[str, ...]] = ("DL", "LB", "DB")
 PFF_DEFENSE_POSITIONS: Final[tuple[str, ...]] = ("ED", "DI", "LB", "CB", "S")
+DETAIL_POSITIONS_START: Final[int] = 2024
+"""First season of ``detail_position``: nflverse holds one position a player, his latest."""
 PLAYERS: Final[tuple[str, ...]] = (*SKILL, *DEFENSE, "K", "P")
 TEAM: Final[tuple[str, ...]] = ("TEAM",)
 
@@ -920,6 +922,34 @@ def _load_pff_positions(connection: duckdb.DuckDBPyConnection) -> None:
         """)
 
 
+def _load_detail_positions(connection: duckdb.DuckDBPyConnection) -> None:
+    """Each defender season's position in PFF's five groups, from public data alone.
+
+    Next Gen Stats' position decides; where it is empty or a special teams spot, the listed one.
+    """
+    connection.execute(
+        "CREATE OR REPLACE TEMP TABLE _detail_positions "
+        "(season INTEGER, player_id VARCHAR, detail_position VARCHAR)"
+    )
+    if _has(connection, "bronze.nfl_players"):
+        connection.execute(f"""
+            INSERT INTO _detail_positions
+            SELECT p.season, p.player_id, CASE
+                WHEN master.ngs_position = 'EDGE' THEN 'ED'
+                WHEN master.ngs_position = 'INTERIOR_LINE' THEN 'DI'
+                WHEN master.ngs_position IN ('MLB', 'OLB') AND p.role = 'LB' THEN 'LB'
+                WHEN master.ngs_position IN ('CB', 'SLOT_CB') THEN 'CB'
+                WHEN master.ngs_position IN ('SAFETY', 'HIGH_SAFETY') THEN 'S'
+                WHEN master.position = 'DE' THEN 'ED'
+                WHEN master.position IN ('DT', 'NT') THEN 'DI'
+                WHEN master.position IN ('LB', 'ILB', 'MLB') THEN 'LB'
+                WHEN master.position = 'CB' THEN 'CB'
+                WHEN master.position IN ('S', 'SAF', 'FS', 'SS') THEN 'S' END
+            FROM _players AS p JOIN bronze.nfl_players AS master ON master.gsis_id = p.player_id
+            WHERE p.season >= {DETAIL_POSITIONS_START} AND p.role IN {sql_in_list(DEFENSE)}
+        """)
+
+
 def _percentile_sql(
     card: str, pool: str, name: str = "percentile", excluded: str = "direction, upto, level"
 ) -> SqlText:
@@ -936,6 +966,17 @@ def _percentile_sql(
                    count(*) FILTER (WHERE qualified) OVER (PARTITION BY {pool}, value) AS level
             FROM ({card}) AS card
         ) AS counted
+    """
+
+
+def _ranked_within(card: SqlText, position: str, name: str) -> SqlText:
+    """``card`` with the percentile ``name`` among the qualified of the same ``position`` column."""
+    ranked = _percentile_sql(
+        card, f"season, {position}, stat_group, stat", name, "pool_size, upto, level"
+    )
+    return f"""
+        SELECT * REPLACE (CASE WHEN {position} IS NOT NULL THEN {name} END AS {name})
+        FROM ({ranked})
     """
 
 
@@ -975,11 +1016,12 @@ def build_stat_cards(
     )
     player_card = f"""
         SELECT l.season, l.key AS player_id, p.player_name, p.team, p.role, p.games, p.qualified,
-               l.stat_group, l.stat, l.value, s.direction, f.pff_position
+               l.stat_group, l.stat, l.value, s.direction, f.pff_position, d.detail_position
         FROM _long AS l
         JOIN _players AS p ON p.season = l.season AND p.player_id = l.key
         LEFT JOIN _pff_positions AS f ON f.season = l.season AND f.player_id = l.key
                                      AND p.role IN {sql_in_list(DEFENSE)}
+        LEFT JOIN _detail_positions AS d ON d.season = l.season AND d.player_id = l.key
         JOIN _spec AS s ON s.scope = 'P' AND s.role = p.role AND s.stat_group = l.stat_group
                        AND s.stat = l.stat
         WHERE l.scope = 'P'
@@ -993,29 +1035,24 @@ def build_stat_cards(
         WHERE l.scope = 'T'
     """
     _load_pff_positions(connection)
-    # ranked a second time within PFF's position; pff_ columns are never hosted
-    pff_ranked = f"""
-        SELECT * REPLACE (CASE WHEN pff_position IS NOT NULL THEN pff_percentile END
-                          AS pff_percentile)
-        FROM ({
-        _percentile_sql(
-            player_card,
-            "season, pff_position, stat_group, stat",
-            "pff_percentile",
-            "pool_size, upto, level",
-        )
-    })
-    """
+    _load_detail_positions(connection)
+    # ranked again within each position; pff_ columns are never hosted, detail_ ones are
+    positions_ranked = _ranked_within(
+        _ranked_within(player_card, "pff_position", "pff_percentile"),
+        "detail_position",
+        "detail_percentile",
+    )
     sources = (
         "gold.player_season",
         "gold.team_season",
         "bronze.nfl_player_week_stats",
         "silver.players",
+        *(("bronze.nfl_players",) if _has(connection, "bronze.nfl_players") else ()),
     )
     materialize_table(
         connection,
         _build("gold.player_stat_card", sources),
-        _percentile_sql(pff_ranked, "season, role, stat_group, stat")
+        _percentile_sql(positions_ranked, "season, role, stat_group, stat")
         + " ORDER BY role, stat_group, season, player_id, stat",
     )
     materialize_table(
@@ -1041,6 +1078,7 @@ def build_stat_cards(
     connection.execute("DROP TABLE _long")
     connection.execute("DROP TABLE _players")
     connection.execute("DROP TABLE _pff_positions")
+    connection.execute("DROP TABLE _detail_positions")
     for table, key in (("gold.player_stat_card", "player_id"), ("gold.team_stat_card", "team")):
         enforce_quality_rules(
             connection,

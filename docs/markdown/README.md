@@ -306,7 +306,13 @@ about 14 s to the gold build.
   names the PFF position, and a season change or a link follows the player to his card. 542 of 14,936 qualified
   defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
   Whole-season, so never a model feature for a game of that season.
-  A link to one of these cards opens the player's own position on the public site.
+* **Public positions.** `detail_position` and `detail_percentile` are the same five groups without PFF,
+  for the public site's cards and leaderboard (which name them without "PFF"). The position is Next Gen
+  Stats' in `bronze.nfl_players`, or the listed one where that is empty or a special teams spot, or
+  calls a player outside the LB group a linebacker. nflverse holds one position a player, his latest,
+  so the columns start in 2024; earlier seasons, and defenders listed only as DL, DB or OLB, keep the
+  general group. They match PFF's position for 94% of 2024's defenders, 95% of 2025's and 96% of 2026's
+  (2026-12-24); a player who changed position shows the latest in every season.
 * **Positions.** QB, RB, WR, TE and TEAM keep their main card; these rows add to it (box columns the
   main card already shows are left out). DL, LB and DB (nflverse position groups, which often list
   edge rushers as LB), K and P have cards only here, and no player page.

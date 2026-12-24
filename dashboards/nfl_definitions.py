@@ -354,6 +354,8 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "percentile": "1-100 against the qualified pool; 100 is best (highest where neither direction is better). Empty without a pool.",
         "pff_position": "PFF: the season's defensive position, ED (edge), DI (interior line), LB (off-ball), CB or S. Empty for others and before 2006.",
         "pff_percentile": "PFF: as percentile, against the qualified of the same season and pff_position.",
+        "detail_position": "Defensive position from Next Gen Stats, else nflverse's listed one: ED (edge), DI (interior line), LB, CB or S. The player's latest, so empty before 2024.",
+        "detail_percentile": "As percentile, against the qualified of the same season and detail_position.",
     },
     "gold.team_stat_card": {
         "wins": "Regular-season wins.",

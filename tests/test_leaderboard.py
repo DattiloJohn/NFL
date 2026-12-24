@@ -13,7 +13,7 @@ import duckdb
 import pytest
 
 from dashboards.build_nfl_analysis_dashboard import template
-from tests.test_dashboard import pff_kind_helpers
+from tests.test_dashboard import position_kind_helpers
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -62,7 +62,7 @@ def page_sql(function: str, tmp_path: Path, choice: dict[str, Any]) -> str:
     body = source[start : source.index("\n}", start) + 2]
     script = tmp_path / "query.mjs"
     script.write_text(
-        f"{pff_kind_helpers()}const hasPffPositions = () => false;\n{body}\n"
+        f"{position_kind_helpers()}const positionSource = () => undefined;\n{body}\n"
         f"process.stdout.write({function}({json.dumps(choice)}));", encoding="utf-8"
     )
     return subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout

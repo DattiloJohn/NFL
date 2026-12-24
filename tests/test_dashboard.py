@@ -120,12 +120,13 @@ def template_functions(*names: str) -> str:
     return "\n".join(sources)
 
 
-def pff_kind_helpers() -> str:
-    """The page's PFF position kinds and the helpers its card queries read them with."""
-    start = TEMPLATE.index("const PFF_KINDS")
+def position_kind_helpers() -> str:
+    """The page's position kinds and the helpers its card queries read them with."""
+    start = TEMPLATE.index("const POSITION_KINDS")
     lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
-    kinds = lines[: lines.index("const hasPffPositions")]
-    return kinds + lines[lines.index("const baseRole") :]
+    kinds = lines[: lines.index("/** Where the positions come from")]
+    roles = "const CARD_ROLES = {}, MORE_ROLES = {};\n"
+    return roles + kinds + lines[lines.index("const CARD_KINDS") :]
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -820,8 +821,8 @@ console.log(JSON.stringify([shown, both, cardAddress()]));"""
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_card_holds_every_statistic_the_main_ones_first(tmp_path: Path) -> None:
     """The page's own query, run by DuckDB: no menu picks a set, and another player's rows stay out."""
-    script = f"""{pff_kind_helpers()}{template_functions("cardSql")}
-const hasMainCard = role => role === "QB", hasStatCards = () => true, hasPffPositions = () => true;
+    script = f"""{position_kind_helpers()}{template_functions("cardSql")}
+const hasMainCard = role => role === "QB", hasStatCards = () => true, positionSource = () => "pff";
 console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
     quarterback, kicker, edge = run_script(script, tmp_path)
     assert "pff_position = 'ED'" in edge and "s.role = 'DL'" in edge
@@ -872,7 +873,7 @@ def test_the_chosen_pff_statistics_move_up_and_nothing_is_lost(tmp_path: Path) -
     picks = TEMPLATE[
         TEMPLATE.index("const RECEIVER_PICKS") : TEMPLATE.index("function picksFirst(")
     ]
-    script = f"""{pff_kind_helpers()}{picks}{template_functions("picksFirst")}
+    script = f"""{position_kind_helpers()}{picks}{template_functions("picksFirst")}
 const row = (stat, section, sort_order) => ({{ stat, label: stat, section, sort_order, value: 1 }});
 const hang = "pff_punting_summary__average_hangtime", net = "pff_punting_summary__average_net_yards";
 const set = "PFF summary · Punting";
@@ -912,32 +913,51 @@ console.log(JSON.stringify([pairs.map(pair => ageToday(...pair)), ageToday("1996
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_defenders_card_follows_his_position_of_the_season(tmp_path: Path) -> None:
-    script = f"""{pff_kind_helpers()}async {template_functions("availableRole")}
-let pffPositions = false, cards = true, rows = [{{ role: "LB" }}];
-const hasPffPositions = () => pffPositions, hasStatCards = () => cards, hasMainCard = role => role === "WR";
+    script = f"""{position_kind_helpers()}async {template_functions("availableRole")}
+let source, cards = true, rows = [{{ role: "LB" }}];
+const positionSource = () => source, hasStatCards = () => cards, hasMainCard = role => role === "WR";
 const snapshotRows = async () => rows;
 const open = role => availableRole({{ role, player: "a", season: 2024 }});
 const online = [await open("PED"), await open("WR"), await open("K")];
 rows = [];
 const unknown = await open("PCB");
-pffPositions = true;
+source = "pff";
 const local = [await open("PED"), await open("DL")];
-rows = [{{ role: "LB", pff_position: "ED" }}];
+rows = [{{ role: "LB", position: "ED" }}];
 local.push(await open("LB"), await open("PCB"), await open("K"), roleFilter("LB", "c."), roleFilter("K"));
-rows = [{{ role: "DB", pff_position: null }}];
+rows = [{{ role: "DB", position: null }}];
 local.push(await open("PCB"));
-rows = [{{ role: "LB", pff_position: "ED" }}];
-local.push(await availableRole({{ role: "PED", player: "a", season: 2005 }}));
-pffPositions = cards = false;
-console.log(JSON.stringify([online, unknown, local, await open("PCB"), await open("WR"), roleFilter("LB")]));"""
-    online, unknown, local, *without = run_script(script, tmp_path)
+rows = [{{ role: "LB", position: "ED" }}];
+local.push(await availableRole({{ role: "PED", player: "a", season: 2005 }}), kindTitle("PED"));
+source = "detail";
+const hosted = [await open("DL"), await availableRole({{ role: "PED", player: "a", season: 2023 }}),
+  roleFilter("PED"), roleFilter("DB"), kindTitle("PED")];
+source = undefined;
+cards = false;
+console.log(JSON.stringify([online, unknown, local, hosted, await open("PCB"), await open("WR"), roleFilter("LB")]));"""
+    online, unknown, local, hosted, *without = run_script(script, tmp_path)
     assert (online, unknown) == (["LB", "WR", "K"], "DB")
     assert local[:2] == ["PED", "DL"]  # nothing is known of the player: the kind asked for
     assert local[2:5] == ["PED", "PED", "K"]  # PFF's position of the season decides for a defender
     assert local[5:7] == ["c.role = 'LB' AND c.pff_position IS NULL", "role = 'K'"]
     assert local[7] == "DB"  # a defender PFF has no position for keeps his own
-    assert local[8] == "DL"  # PFF has no positions that early
+    assert local[8:] == ["DL", "PFF edge rusher"]  # PFF has no positions that early
+    # the public site: Next Gen Stats' positions, from 2024
+    assert hosted == [
+        "PED", "DL", "detail_position = 'ED'", "role = 'DB' AND detail_position IS NULL",
+        "Edge rusher",
+    ]  # fmt: skip
     assert without == ["QB", "WR", "role = 'LB'"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_plural_of_a_card_kind(tmp_path: Path) -> None:
+    start = TEMPLATE.index("const plural")
+    script = f"""{TEMPLATE[start : TEMPLATE.index(chr(10), start)]}
+console.log(JSON.stringify(["Safety", "PFF safety", "Interior lineman", "Cornerback"].map(plural)));"""
+    assert run_script(script, tmp_path) == [
+        "Safeties", "PFF safeties", "Interior linemen", "Cornerbacks",
+    ]  # fmt: skip
 
 
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
