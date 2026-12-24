@@ -857,6 +857,28 @@ console.log(JSON.stringify(["QB", "K"].map(role => cardSql({{ role, season: 2024
         ]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_chosen_pff_statistics_move_up_and_nothing_is_lost(tmp_path: Path) -> None:
+    picks = TEMPLATE[
+        TEMPLATE.index("const RECEIVER_PICKS") : TEMPLATE.index("function picksFirst(")
+    ]
+    script = f"""{picks}{template_functions("picksFirst")}
+const row = (stat, section, sort_order) => ({{ stat, label: stat, section, sort_order, value: 1 }});
+const hang = "pff_punting_summary__average_hangtime", net = "pff_punting_summary__average_net_yards";
+const set = "PFF summary · Punting";
+const rows = [row("yards", "Punting", 1000), row(net, set, 1383), row(hang, set, 1382)];
+const read = (role, rows) => picksFirst(role, rows).map(r => [r.section, r.label, r.value]);
+console.log(JSON.stringify([read("P", rows), read("TEAM", rows).length, Object.keys(PFF_PICKS.LB).length]));"""
+    punter, team, linebacker = run_script(script, tmp_path)
+    assert punter == [
+        ["PFF", "Punt hang time (s)", 1],
+        ["PFF", "Net yards per punt", 1],
+        ["Punting", "yards", 1],
+    ]
+    assert team == 3
+    assert linebacker == 9  # the overall grade is chosen for both the front seven and coverage
+
+
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
     card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
     assert "tatistics" not in card

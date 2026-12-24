@@ -315,7 +315,9 @@ name (`dashboards/pff_definitions.py`: the split `left_deep_`, `blitz_`, a grade
 it cannot read gets its words. A nested PFF column (a team or score record) is exported as JSON
 text. The percentile card shows every statistic the player or team has, with no menu of sets, as Baseball
 Analysis does: the main card's (QB, RB, WR, TE, Team), then the rest of the box score under the same
-section names, then each PFF set under its own name. On this computer that is up to about 1,200
+section names, then each PFF set under its own name. The PFF
+statistics named in `PFF_PICKS` (`29a_cards_and_games.js`) move up: into the main card's PFF section, or to the
+top for defenders, kickers and punters; a pick has one row, so it leaves its set. On this computer that is up to about 1,200
 rows for a quarterback; the public site has no PFF rows. The leaderboard keeps its **Statistics**
 selector: **Main card**, **Box score**, **PFF summary** and each PFF split; Defensive linemen, Linebackers,
 Defensive backs, Kickers and Punters start on Box score. A player page is
