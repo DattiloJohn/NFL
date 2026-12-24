@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from sports_core.dashboard_server import serve_folder
 
@@ -19,10 +20,14 @@ from dashboards.page_builder import DASHBOARD_DIRECTORY
 from src.core.config import get_settings
 
 
+def state_folder() -> Path:
+    """Where the saved lists are kept."""
+    return get_settings().paths.data_dir / "dashboard_state"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Serve ``dashboards/`` until interrupted."""
-    state_dir = get_settings().paths.data_dir / "dashboard_state"
-    return serve_folder(DASHBOARD_DIRECTORY, state_dir, argv=argv)
+    return serve_folder(DASHBOARD_DIRECTORY, state_folder, argv=argv)
 
 
 if __name__ == "__main__":

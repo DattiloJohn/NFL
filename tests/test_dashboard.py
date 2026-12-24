@@ -783,9 +783,9 @@ def test_column_types(column_type: str, role: str, exported: str) -> None:
 def test_the_server_shows_the_dashboards_and_keeps_the_saved_lists() -> None:
     with mock.patch.object(serve, "serve_folder", return_value=0) as started:
         assert serve.main([]) == 0
-    folder, state_dir = started.call_args.args
+    folder, state_folder = started.call_args.args
     assert folder == Path(serve.__file__).parent
-    assert state_dir.parts[-2:] == ("data", "dashboard_state")
+    assert state_folder().parts[-2:] == ("data", "dashboard_state")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
