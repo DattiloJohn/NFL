@@ -679,24 +679,23 @@ console.log(JSON.stringify(times.map(t => refreshedText(t).replace(/\\s/g, " "))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_the_ask_ai_box_is_hidden_only_on_a_site_without_it(tmp_path: Path) -> None:
+def test_the_ask_ai_box_is_hidden_online_and_shown_on_this_computer(tmp_path: Path) -> None:
     own_file = (OWN_PAGE_FILES / "scripts" / "25a_no_ask_ai_online.js").read_text(encoding="utf-8")
     cloud = re.search(r"^const CLOUD = .*$", TEMPLATE, re.MULTILINE)
     assert cloud is not None
     assert cloud.start() < TEMPLATE.index(own_file)  # in the page, after the value it reads
+    assert TEMPLATE.count('$("ask").hidden') == 1  # nothing else shows the box again
+    assert "\n[hidden] { display: none !important; }" in TEMPLATE  # and no style does
     script = f"""
-async function boxHidden(hostname, status) {{
+function boxHidden(hostname) {{
   const box = {{ hidden: false }}, $ = id => id === "ask" ? box : null, location = {{ hostname }};
-  const fetch = async () => {{ if (!status) throw new Error("offline"); return {{ status }}; }};
   {cloud[0]}
   {own_file}
-  await new Promise(done => setTimeout(done));
   return box.hidden;
 }}
-const cases = [["site.example", 404], ["site.example", 200], ["site.example", 0], ["localhost", 404]];
-console.log(JSON.stringify(await Promise.all(cases.map(c => boxHidden(...c)))));
+console.log(JSON.stringify(["site.example", "localhost", "127.0.0.1"].map(boxHidden)));
 """
-    assert run_script(script, tmp_path) == [True, False, False, False]
+    assert run_script(script, tmp_path) == [True, False, False]
 
 
 def test_saved_lists_are_only_written_through_the_queue() -> None:
