@@ -85,7 +85,7 @@ def cached_files(source: Source) -> list[Path]:
     Raises:
         FileNotFoundError: If nothing has been downloaded for the source.
     """
-    directory = raw_directory(source.release_tag)
+    directory = raw_directory(source.release_tag, source.repository)
     files: list[Path] = []
     for path in sorted(directory.glob("*.parquet")):
         match = re.fullmatch(source.file_pattern, path.name)

@@ -28,6 +28,7 @@ from src.core.sql_helpers import count_rows, fetch_count, table_exists
 from src.nflverse.sources import SOURCES
 from src.pff.api_load import TABLES as PFF_API_TABLES
 from src.pff.load_bronze import EXPORTS, GRAIN
+from src.players.college import build_college_player_season, build_college_players
 from src.players.season_cards import build_gold
 from src.warehouse.database import connect
 from src.warehouse.silver import build_silver
@@ -36,9 +37,9 @@ from src.warehouse.warehouse_meta import freshness_report, list_warehouse_tables
 logger = get_logger(__name__)
 
 BuiltLayer = Literal["silver", "gold"]
-LAYER_BUILDERS: Final[dict[BuiltLayer, Callable[[duckdb.DuckDBPyConnection], None]]] = {
-    "silver": build_silver,
-    "gold": build_gold,
+LAYER_BUILDERS: Final[dict[BuiltLayer, tuple[Callable[[duckdb.DuckDBPyConnection], None], ...]]] = {
+    "silver": (build_silver, build_college_players),
+    "gold": (build_gold, build_college_player_season),
 }
 
 DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
@@ -53,6 +54,7 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "silver.plays": ("game_id", "play_id"),
     "silver.injuries": (),
     "silver.depth_charts": (),
+    "silver.college_players": ("athlete_id",),
     "gold.player_season": ("season", "player_id"),
     "gold.player_season_card": ("season", "player_id", "stat"),
     "gold.card_statistics": ("role", "stat"),
@@ -61,6 +63,7 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "gold.player_stat_card": ("season", "player_id", "stat_group", "stat"),
     "gold.team_stat_card": ("season", "team", "stat_group", "stat"),
     "gold.stat_catalogue": ("role", "stat_group", "stat"),
+    "gold.college_player_season": ("season", "athlete_id", "team_id"),
 }
 """Every silver and gold table and the columns identifying one row (none where no key exists)."""
 OPTIONAL_GRAINS: Final[dict[str, tuple[str, ...]]] = {
@@ -149,9 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         list_tables()
         return 0
     with connect() as connection:
-        for layer, build in LAYER_BUILDERS.items():
+        for layer, builders in LAYER_BUILDERS.items():
             if layer in (arguments.layers or LAYER_BUILDERS):
-                build(connection)
+                for build in builders:
+                    build(connection)
     return 0
 
 

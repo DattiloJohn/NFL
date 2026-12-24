@@ -475,7 +475,7 @@ function leaderOverview(stats, byStat) {
 }
 
 // ================================================================ the player page
-const COMMON_PANELS = [["grid", "Career grid"], ["similar", "Similar players"], ["trend", "Rolling trend"], ["log", "Game log"], ["situations", "Situations"]];
+const COMMON_PANELS = [["grid", "Career grid"], ["similar", "Similar players"], ["trend", "Rolling trend"], ["log", "Game log"], ["situations", "Situations"], ["college", "College"]];
 const PANELS = {
   QB: [...COMMON_PANELS, ["passmap", "Pass map"], ["throwing", "Time to throw"], ["pressure", "Pressure"]],
   RB: [...COMMON_PANELS, ["run", "Run direction"], ["redzone", "Red zone"], ["usage", "Snaps and targets"]],
@@ -486,6 +486,7 @@ const PANEL_DRAW = {
   grid: drawCareerGrid, similar: drawSimilar, trend: drawTrend, log: drawLog, situations: drawSituations,
   passmap: ctx => drawFieldMap(ctx, "passer"), targetmap: ctx => drawFieldMap(ctx, "receiver"),
   throwing: drawThrowing, pressure: drawPressure, run: drawRunDirection, redzone: drawRedZone, usage: drawUsage, routes: drawRoutes,
+  college: drawCollege,
 };
 
 function showPanel() {
@@ -627,6 +628,55 @@ async function drawLog(ctx) {
       r.result ? `${r.result} ${r.points_for}–${r.points_against}` : "—", ...columns.map(([, c]) => whole(r[c])), fixed(r.snap_pct, 0), fixed(r.ppr_points)]),
     ["Total", `${rows.length} games`, "", ...columns.map(([, c]) => total(c)), "", fixed(rows.reduce((s, r) => s + (r.ppr_points || 0), 0))]) +
     notes("Playoff games included, in the rows and the total; the card above is the regular season only."));
+}
+
+// ---- college: season totals from ESPN's box scores and, on this computer only, PFF's college grades
+const COLLEGE_TOTALS = "gold.college_player_season";
+const COLLEGE_PASSING = [["Cmp", "completions"], ["Att", "attempts"], ["Cmp %", "completion_pct", 1], ["Pass yds", "passing_yards"], ["Yds/att", "yards_per_attempt", 1], ["TD", "passing_tds"], ["Int", "interceptions"]];
+const COLLEGE_RUSHING = [["Car", "carries"], ["Rush yds", "rushing_yards"], ["Yds/car", "yards_per_carry", 1], ["Rush TD", "rushing_tds"]];
+const COLLEGE_RECEIVING = [["Rec", "receptions"], ["Rec yds", "receiving_yards"], ["Yds/rec", "yards_per_reception", 1], ["Rec TD", "receiving_tds"]];
+const COLLEGE_COLUMNS = { QB: [...COLLEGE_PASSING, ...COLLEGE_RUSHING], RB: [...COLLEGE_RUSHING, ...COLLEGE_RECEIVING],
+  WR: [...COLLEGE_RECEIVING, ...COLLEGE_RUSHING], TE: [...COLLEGE_RECEIVING, ...COLLEGE_RUSHING] };
+const COLLEGE_RATES = { completion_pct: ["completions", "attempts", 100], yards_per_attempt: ["passing_yards", "attempts", 1],
+  yards_per_carry: ["rushing_yards", "carries", 1], yards_per_reception: ["receiving_yards", "receptions", 1] };
+const COLLEGE_RECEIVING_GRADES = ["receiving_summary", [["Offense grade", "grades_offense"], ["Route grade", "grades_pass_route"], ["Targets", "targets", 0], ["Rec", "receptions", 0], ["Yds", "yards", 0], ["Yds/route run", "yprr", 2], ["Drop %", "drop_rate"], ["Contested catch %", "contested_catch_rate"], ["Slot %", "slot_rate"]]];
+const COLLEGE_GRADES = {   // role: [PFF report, columns with their decimals (1 unless given)]
+  QB: ["passing_summary", [["Offense grade", "grades_offense"], ["Passing grade", "grades_pass"], ["Dropbacks", "dropbacks", 0], ["Yds", "yards", 0], ["Big-time throw %", "btt_rate"], ["Turnover-worthy %", "twp_rate"], ["Adj. cmp %", "accuracy_percent"], ["Pressure to sack %", "pressure_to_sack_rate"], ["Time to throw", "avg_time_to_throw", 2]]],
+  RB: ["rushing_summary", [["Offense grade", "grades_offense"], ["Running grade", "grades_run"], ["Car", "attempts", 0], ["Yds", "yards", 0], ["Yds after contact/car", "yco_attempt", 2], ["Elusive rating", "elusive_rating"], ["Breakaway %", "breakaway_percent"], ["Tackles avoided", "avoided_tackles", 0]]],
+  WR: COLLEGE_RECEIVING_GRADES, TE: COLLEGE_RECEIVING_GRADES,
+};
+
+async function drawCollege(ctx) {
+  const [report, grades] = COLLEGE_GRADES[ctx.role], graded = `bronze.pff_college_${report}`;
+  const [totals, pff] = await Promise.all([
+    TABLES.has(COLLEGE_TOTALS) ? snapshotRows(`SELECT * FROM ${COLLEGE_TOTALS} WHERE player_id = '${ctx.player}' ORDER BY season`) : [],
+    TABLES.has(graded) ? snapshotRows(`SELECT g.* FROM ${graded} g JOIN silver.players p ON CAST(g.player_id AS VARCHAR) = CAST(p.pff_id AS VARCHAR)
+      WHERE p.player_id = '${ctx.player}' AND (SELECT count(*) FROM silver.players o WHERE o.pff_id = p.pff_id) = 1 ORDER BY g.season`) : [],
+  ]);
+  if (!totals.length && !pff.length) return ctx.put(`<p class="table-meta">No college season is held for this player. ` +
+    `Totals cover FBS teams from 2008${TABLES.has(graded) ? ", and PFF’s grades start in 2014" : ""}.</p>`);
+  const threw = ctx.role !== "QB" && totals.some(r => r.attempts >= 10);   // a quarterback in college
+  const parts = [], columns = [...COLLEGE_COLUMNS[ctx.role], ...(threw ? COLLEGE_PASSING : [])];
+  if (totals.length) {
+    const sum = key => totals.reduce((s, r) => s + r[key], 0);
+    const career = ([, key]) => {
+      if (!COLLEGE_RATES[key]) return whole(sum(key));
+      const [top, bottom, scale] = COLLEGE_RATES[key];
+      return sum(bottom) ? fixed(scale * sum(top) / sum(bottom)) : "—";
+    };
+    const short = totals.filter(r => r.team_games_missing > 0), uneven = totals.filter(r => r.team_games_uneven > 0);
+    parts.push(dataTable([["Season", true], ["School"], ["Conference"], ["Games", true], ...columns.map(([label]) => [label, true])],
+      totals.map(r => [r.season, esc(r.school), esc(r.conference ?? "—"), whole(r.games), ...columns.map(([, key, d]) => d ? fixed(r[key], d) : whole(r[key]))]),
+      ["Total", "", "", whole(sum("games")), ...columns.map(career)]) +
+      notes("Bowls and playoffs included. Games are those with a passing, rushing or receiving line; seasons before 2008 and FCS teams are not held. College counts a sack as a carry.",
+        ...short.map(r => `${r.season}: no box score for ${r.team_games_missing} of ${esc(r.school)}’s ${r.team_games} games.`),
+        ...uneven.map(r => `${r.season}: lines are missing or repeated in the box scores of ${r.team_games_uneven} of ${esc(r.school)}’s ${r.team_games} games, so the totals may be wrong.`),
+        "Source: ESPN box scores, from SportsDataverse (CC BY 4.0)."));
+  }
+  if (pff.length) parts.push(dataTable([["Season", true], ["School"], ["Games", true], ...grades.map(([label]) => [label, true])],
+    pff.map(r => [r.season, esc(r.team_name), whole(r.player_game_count), ...grades.map(([, key, d = 1]) => d ? fixed(r[key], d) : whole(r[key]))])) +
+    notes("PFF’s college grades and rates, from 2014, bowls included. For a school below the FBS its earlier seasons may hold only a few of the games."));
+  ctx.put(parts.join(""));
 }
 
 // ---- situational splits from the plays

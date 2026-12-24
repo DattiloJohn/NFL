@@ -3,11 +3,13 @@
 ``bronze.pff_week_*`` holds one week per request, ``bronze.pff_season_*`` the season totals
 (``span`` is ``REG``, or ``REGPO`` with the playoffs). Each response is kept as received under
 ``data/raw/pff/api``, so a run only asks for what is missing. Preseason is left out, and so are
-the per-player endpoints, which repeat the league reports one player at a time. PFF data is a
-paid subscription: it stays on this machine and out of the dashboard.
+the per-player endpoints, which repeat the league reports one player at a time.
+``bronze.pff_college_*`` holds the same league reports for college football, as season totals with
+the bowls. PFF data is a paid subscription: it stays on this machine and out of anything hosted.
 
     python -m src.pff.api_load             # everything not downloaded yet
     python -m src.pff.api_load --current   # newest season: totals, rosters and last two weeks again
+    python -m src.pff.api_load --college   # newest college season again, and any missing one
     python -m src.pff.api_load --load-only
 """
 
@@ -52,6 +54,12 @@ REFRESHED_WEEKS: Final[int] = 2
 """How many of the newest weeks ``--current`` downloads again, since PFF revises grades."""
 WORKERS: Final[int] = 6
 MAX_FAILURES: Final[int] = 20
+FIRST_COLLEGE_SEASON: Final[int] = 2014
+COLLEGE_WEEKS: Final[range] = range(21)
+"""PFF's college week ids: 0-16, then 17-20 for the conference championships to the title game.
+
+They are always asked for: without them PFF adds the all-star games (the Senior Bowl) to a total.
+"""
 FRANCHISES: Final[range] = range(1, 33)
 PLAYER: Final[tuple[str, ...]] = ("player_id",)
 
@@ -73,11 +81,13 @@ class Report(BaseModel):
     """Whether a dated report is asked week by week too, not just for season totals."""
     first_season: int = FIRST_WEEKLY_SEASON
     """PFF refuses earlier seasons with a 400."""
+    college: bool = False
+    """Asked for college football instead of the NFL, as season totals only."""
 
     @property
     def dated(self) -> bool:
         """Whether it comes both week by week and as season totals."""
-        return self.kind in ("facet", "position", "team_stats")
+        return not self.college and self.kind in ("facet", "position", "team_stats")
 
 
 def _facet(path: str, **tables: tuple[str, ...]) -> Report:
@@ -174,6 +184,9 @@ ROSTERS: Final = _named(
     "rosters",
     ("season", "team_id", "player_id", "alignment"),  # a two-way player is listed at both
 )
+COLLEGE: Final[tuple[Report, ...]] = tuple(
+    facet.model_copy(update={"name": f"college_{facet.name}", "college": True}) for facet in FACETS
+)
 REPORTS: Final[tuple[Report, ...]] = (
     *FACETS,
     *(
@@ -194,6 +207,7 @@ REPORTS: Final[tuple[Report, ...]] = (
     GAMES,
     TEAMS,
     ROSTERS,
+    *COLLEGE,
 )
 
 
@@ -226,7 +240,11 @@ def _tables() -> Iterator[Table]:
                     )
             else:
                 yield Table(
-                    name=f"bronze.pff_{key}", report=report, key=key, weekly=None, grain=ids
+                    name=f"bronze.pff_{'college_' if report.college else ''}{key}",
+                    report=report,
+                    key=key,
+                    weekly=None,
+                    grain=("season", *ids) if report.college else ids,
                 )
 
 
@@ -277,7 +295,7 @@ def _request(report: Report, season: int, part: str, weeks: Sequence[int] = ()) 
     params: dict[str, str | int]
     params = {"season": season}
     if report.kind in ("facet", "games"):
-        params["league"] = "nfl"
+        params["league"] = "ncaa" if report.college else "nfl"
         params |= {"week": span} if span else {}
     elif report.kind == "position":
         params |= {"week": span} if part.startswith("w") else {"weekGroup": part.upper()}
@@ -320,10 +338,25 @@ def playoff_only_plan() -> list[Request]:
     ]
 
 
+def college_plan(last_season: int) -> list[Request]:
+    """College football's season totals, newest season first."""
+    return [
+        _request(report, season, "all", COLLEGE_WEEKS)
+        for season in range(last_season, FIRST_COLLEGE_SEASON - 1, -1)
+        for report in COLLEGE
+    ]
+
+
+def pending_college(last_season: int) -> list[Request]:
+    """The college totals not downloaded yet, and the newest season's again."""
+    return [r for r in college_plan(last_season) if r.season == last_season or not r.file.exists()]
+
+
 def pending(calendar: dict[int, list[int]], current: bool) -> list[Request]:
     """What to download: the missing files, plus the newest ones again with ``current``."""
     if not current:
-        return [item for item in plan(calendar) + playoff_only_plan() if not item.file.exists()]
+        wanted = plan(calendar) + playoff_only_plan() + college_plan(max(calendar))
+        return [item for item in wanted if not item.file.exists()]
     season = max(calendar)
     again = {f"w{week:02d}" for week in calendar[season][-REFRESHED_WEEKS:]}
     again |= {"reg", "regpo", "all", *(f"t{team:02d}" for team in FRANCHISES)}
@@ -516,13 +549,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Load PFF's API reports into bronze")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--current", action="store_true", help="newest season only, refreshed")
+    mode.add_argument("--college", action="store_true", help="college only, newest refreshed")
     mode.add_argument("--load-only", action="store_true", help="rebuild from the saved responses")
     options = parser.parse_args(argv)
     errors: list[str] = []
     if not options.load_only:
         with connect(read_only=True) as connection:  # closed again before the long download
             calendar = played_weeks(connection)
-        requests = pending(calendar, options.current)
+        requests = (
+            pending_college(max(calendar))
+            if options.college
+            else pending(calendar, options.current)
+        )
         logger.info("%s requests to make", f"{len(requests):,}")
         errors = download(PffClient(read_api_key()), requests)
     with connect() as connection:

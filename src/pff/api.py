@@ -24,7 +24,7 @@ BASE_URL: Final[str] = "https://api.pff.com"
 KEY_VARIABLE: Final[str] = "PFF_API_KEY"
 KEYCHAIN_SERVICE: Final[str] = "pff-api-key"
 ATTEMPTS: Final[int] = 5
-TIMEOUT_SECONDS: Final[int] = 120
+TIMEOUT_SECONDS: Final[int] = 300  # a college season report can take minutes
 RETRIED_STATUSES: Final[frozenset[int]] = frozenset({429, 500, 502, 503, 504})
 SPARE_REQUESTS: Final[int] = 5
 """Left unused in each minute's budget, which the account shares with its owner's own use."""

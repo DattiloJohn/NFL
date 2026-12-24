@@ -1,4 +1,4 @@
-"""Download the nflverse release files into ``data/raw/nflverse/<release>/``.
+"""Download the release files of :data:`SOURCES` into ``data/raw/<publisher>/<release>/``.
 
 A file is downloaded when it is missing or the release holds a newer copy (nflverse revises old
 seasons after stat corrections). Each download is checked against the size and SHA-256 the
@@ -25,10 +25,10 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.config import get_logger, get_settings
 from src.core.http_client import RetryPolicy, with_retries
-from src.nflverse.sources import FIRST_SEASON, SOURCES, Source
+from src.nflverse.sources import FIRST_SEASON, NFLVERSE, SOURCES, Source
 from src.warehouse.database import connect
 
-RELEASE_URL: Final[str] = "https://api.github.com/repos/nflverse/nflverse-data/releases/tags/{tag}"
+RELEASE_URL: Final[str] = "https://api.github.com/repos/{repository}/releases/tags/{tag}"
 RETRY: Final[RetryPolicy] = RetryPolicy(attempts=4, first_wait_seconds=2.0, growth="exponential")
 TIMEOUT_SECONDS: Final[int] = 300
 DICTIONARY_URL: Final[str] = (
@@ -74,9 +74,9 @@ class ReleaseAsset(BaseModel):
     digest: str | None = None
 
 
-def raw_directory(release_tag: str) -> Path:
+def raw_directory(release_tag: str, repository: str = NFLVERSE) -> Path:
     """Where the files of one release are cached."""
-    return get_settings().paths.data_dir / "raw" / "nflverse" / release_tag
+    return get_settings().paths.data_dir / "raw" / repository.split("/")[0] / release_tag
 
 
 def wanted_assets(source: Source, assets: Sequence[ReleaseAsset]) -> list[ReleaseAsset]:
@@ -89,11 +89,12 @@ def wanted_assets(source: Source, assets: Sequence[ReleaseAsset]) -> list[Releas
     return sorted(wanted, key=lambda asset: asset.name)
 
 
-def list_release(tag: str) -> list[ReleaseAsset]:
+def list_release(tag: str, repository: str = NFLVERSE) -> list[ReleaseAsset]:
     """Every file of the release ``tag``."""
+    url = RELEASE_URL.format(repository=repository, tag=tag)
 
     def attempt(_number: int) -> list[ReleaseAsset]:
-        response = requests.get(RELEASE_URL.format(tag=tag), timeout=TIMEOUT_SECONDS)
+        response = requests.get(url, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         return [ReleaseAsset.model_validate(asset) for asset in response.json()["assets"]]
 
@@ -134,7 +135,7 @@ def fetch_source(
     connection: duckdb.DuckDBPyConnection, source: Source, assets: Sequence[ReleaseAsset]
 ) -> int:
     """Download the new or revised files of ``source``; return how many were downloaded."""
-    directory = raw_directory(source.release_tag)
+    directory = raw_directory(source.release_tag, source.repository)
     directory.mkdir(parents=True, exist_ok=True)
     downloaded = 0
     for asset in wanted_assets(source, assets):
@@ -154,7 +155,7 @@ def fetch_with_fresh_listing(connection: duckdb.DuckDBPyConnection, source: Sour
     """:func:`fetch_source`, listing the release again if a file was republished mid-download."""
 
     def attempt(_number: int) -> int:
-        return fetch_source(connection, source, list_release(source.release_tag))
+        return fetch_source(connection, source, list_release(source.release_tag, source.repository))
 
     return with_retries(attempt, RETRY, (ChecksumError,))
 

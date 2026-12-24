@@ -1,6 +1,7 @@
 # NFL analysis
 
-A layered DuckDB warehouse of NFL data since 2000 (1999 loaded as burn-in), a local analysis
+A layered DuckDB warehouse of NFL data since 2000 (1999 loaded as burn-in) with the college seasons
+of its players, a local analysis
 dashboard (table explorer, SQL editor, player and team percentile cards, player pages, games and
 standings) and a home-win prediction model run from a notebook (§10).
 It has the same structure as the MLB and NBA projects.
@@ -12,7 +13,7 @@ Python 3.12 (`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`), 
 
 ```bash
 python3 -m src.nflverse.fetch                              # download changed release files
-python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_*
+python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_* and bronze.cfb_*
 python3 -m src.pff.load_bronze --source ~/FantasyFootball/PFF   # optional, PFF's CSV exports
 python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
 python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)
@@ -40,6 +41,7 @@ security add-generic-password -U -a "$USER" -s pff-api-key -w   # prompts for th
 python3 -m src.pff.api                    # check it: entitled, tier, credential
 python3 -m src.pff.api_load               # everything not yet downloaded (hours the first time)
 python3 -m src.pff.api_load --current     # newest season: totals, rosters and last two weeks again
+python3 -m src.pff.api_load --college     # college: newest season again, and any season missing
 python3 -m src.pff.api_load --load-only   # rebuild the tables from the saved responses
 ```
 
@@ -47,6 +49,8 @@ The weeks to ask for come from `silver.games`. Responses are kept as received un
 `data/raw/pff/api`, so an interrupted run resumes. An account is allowed 100 requests a minute,
 shared with any other use of the key. A week PFF has not graded is asked again on the next run.
 Older weeks of the newest season are not re-downloaded: delete their files to pick up regrades.
+**No scheduled job runs `--college`**: a college season report can take PFF minutes to answer, so run it
+by hand when you want newer college grades.
 
 ### Daily update
 
@@ -77,10 +81,10 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | Path | Contents |
 |---|---|
 | `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names. The general parts come from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23); after a change there, `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core` |
-| `src/nflverse/` | Downloads and bronze load |
+| `src/nflverse/` | Downloads and bronze load, the college box scores included |
 | `src/pff/` | PFF: API client, API download and load, CSV load |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
-| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names) |
+| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game |
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model |
 | `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`), and a test compares its models, settings and seed with `agreed_models.json` (`--accept` updates it after a change made on purpose); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
@@ -92,7 +96,8 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 
 ## 3. Sources and availability
 
-nflverse release files (`github.com/nflverse/nflverse-data`); size, checksum and source update time
+nflverse release files (`github.com/nflverse/nflverse-data`) and, for college football, SportsDataverse's
+(`github.com/sportsdataverse/sportsdataverse-data`, ESPN's data, CC BY 4.0); size, checksum and source update time
 of each download are recorded in `meta.raw_files`. Column definitions come from
 `dashboards/nfl_definitions.py` and nflreadr's published data dictionaries.
 
@@ -110,6 +115,8 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | Next Gen Stats | 2016 | |
 | PFR advanced (pressure) | 2018 | |
 | FTN charting | 2022 | |
+| College box scores, teams and schedule (`bronze.cfb_*`) | 2004 | ESPN. Only games with an FBS team; season totals start in 2008 (§5). Defensive lines are few before 2023 and are not used |
+| PFF API, college season totals (`bronze.pff_college_*`) | 2014 | FBS and lower levels, bowls included. Local only, as below |
 | PFF CSV exports (four reports) | 2010 | Season totals, regular season. Local only: never committed, shared or hosted |
 | PFF API, week by week and season totals | 2006 | Local only, as above. 1994–2004 (not every year) hold the Super Bowl alone. Preseason is not loaded |
 
@@ -119,6 +126,7 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 |---|---|---|
 | `bronze.pff_week_*` | season, week, player | PFF's league reports (grades, splits by depth, pressure, scheme), 9 of its team-page reports (`position_*`) and 7 team categories (`team_stats_*`) |
 | `bronze.pff_season_*` | season, `span`, player | Season totals: `span` is `REG`, or `REGPO` with the playoffs. All 19 `position_*` reports, which carry WAR and over-expected rates |
+| `bronze.pff_college_*` | season, player | The league reports of `pff_season_*` for college football (`league=ncaa`), one total a season with the bowls. Requests name weeks 0-20, because a request without weeks adds all-star games (the Senior Bowl) to the totals. PFF's player id is the same in college and the NFL |
 | `bronze.pff_games`, `pff_teams`, `pff_rosters` | game; season and franchise; season, team, player, alignment | PFF's ids, teams and depth charts |
 
 A few tables are finer or coarser than a player: `rushing_direction_stats` (player, direction),
@@ -136,7 +144,7 @@ differ for many passers because PFF's values have since changed.
 
 | Layer | Contents |
 |---|---|
-| bronze | One table per source, as received (`nfl_*`, `pff_*`; PFF API column names are in snake case) |
+| bronze | One table per source, as received (`nfl_*`, `cfb_*` college, `pff_*`; PFF API column names are in snake case) |
 | silver | Cleaned and conformed; no feature logic |
 | gold | Season aggregates and percentile cards |
 | platinum | Model-ready features (empty: the model builds its inputs in memory from silver, §10) |
@@ -179,7 +187,29 @@ equals `pff_id` (99.6% of PFF rows find a player).
 * Betting lines (`silver.game_lines`) and observed weather (`silver.game_weather`) are kept apart
   from `silver.games`.
 
+**College** (`src/players/college.py`):
+
+* `silver.college_players` has a row per FBS player with a passing, rushing or receiving line, and the
+  NFL player he became. ESPN's id decides where NFL data holds the same one (most entrants from 2018).
+  Older players have another ESPN id, so they match on name (middle names aside), college and entry
+  year (draft, else rookie season), and only when one player fits one athlete; eight drafted players are linked by hand (`KNOWN_LINKS`). Every link needs
+  a last college season before the first NFL one.
+* Linked, of the quarterbacks, backs (fullbacks included), receivers and tight ends drafted: 660 of
+  728 for 2009-2017 and 690 of 721 for 2018-2026. Many of the others played below the FBS (Carson Wentz, Cooper Kupp), whom the source shows only in games
+  against FBS teams, so they get no totals.
+* Totals start in 2008: before that, a team's passing and receiving yards disagree in 5 to 26 percent
+  of its games. `team_games_missing` counts the team games without a box score, which the totals omit;
+  `team_games_uneven` those whose passing and receiving yards are over 30 apart, so lines are missing
+  or repeated (worst: UL Monroe 2021, UCF 2019 and 2020, North Texas 2015, UTEP 2012). A game ESPN
+  lists under two ids (12 since 2008) counts once. A game absent from ESPN's schedule goes unnoticed.
+* PFF grades need `silver.players.pff_id`, which nflverse leaves empty for some players (many 2022,
+  2023 and 2026 entrants), so those show ESPN's totals alone.
+
 ## 6. Gold
+
+`gold.college_player_season` holds one row per FBS player, team and season from 2008: passing, rushing
+and receiving, **bowls and playoffs included**. College counts a sack as a carry with lost yards. The
+build fails unless it reproduces three published totals (Burrow 2019, Henry 2015, Smith 2020).
 
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
@@ -309,6 +339,8 @@ The rules any model input has to follow (the home-win model's inputs are listed 
 * `silver.player_game` is the outcome of each game: features must use earlier games only.
 * Injury reports and depth charts need their timestamp compared with kickoff.
 * `bronze.pff_season_*` and the CSV tables are whole-season, like gold.
+* College seasons end before a player's first NFL game, so they may be used for any NFL season. PFF's
+  college grades are as they are now, later regrades included.
 * `bronze.pff_week_*` holds PFF's grades as they are now, later regrades included, not as they were
   known before the next game.
 
@@ -332,6 +364,10 @@ day covered and when the snapshot was exported (Eastern time). Public data gives
 three directions for a pass, so the maps are grids, not field charts. Beside the player's name is the age
 today (Eastern time, whichever season is shown) with the date of birth, “30 years 217 days (born May 21, 1996)”. Offensive linemen have no
 cards, and defenders, kickers and punters no player page.
+
+The player page's **College** panel lists his college seasons: ESPN's totals (from 2008, FBS) and, in
+the local page only, PFF's college grades (from 2014). It shows his whole college career whichever
+season is chosen.
 
 Any card can be read **side by side with** another player of the same kind, or another team, of the
 same season: type part of a name in the box (`&vs=<id>` in the address; an empty box ends the
@@ -666,7 +702,9 @@ without signing in**, and it has no "Ask AI" box. It does not host the betting p
 **No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
 `stat` starts with `pff_`, or those statistics on Stat stability (41 of 158 tables, 524 MB, on
-2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. A warehouse
+2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. The raw college files
+(`bronze.cfb_*`) stay out as well: of the college data, only `silver.college_players` and
+`gold.college_player_season` are public. A warehouse
 copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
 of at most 2e-15 in three EPA and win-probability columns, identical percentiles).
 

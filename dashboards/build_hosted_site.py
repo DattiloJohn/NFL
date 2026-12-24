@@ -3,7 +3,8 @@
 Reads the built local dashboard (manifest, Parquet files, stability data) and writes
 ``dashboards/hosted_site/``, which is the only folder ``publish_hosted`` uploads. Everything PFF is
 left out: the ``bronze.pff_*`` tables, every ``pff_`` column, every card row whose ``stat`` starts
-with ``pff_`` and those statistics on the Stat stability page. A rebuild of the warehouse without
+with ``pff_`` and those statistics on the Stat stability page. The game-by-game college files
+(``bronze.cfb_*``) stay out too: only the season totals made from them are hosted. A rebuild of the warehouse without
 PFF's tables gave the same remaining values (checked 2026-12-22, README §13). The local files are
 never changed.
 
@@ -29,12 +30,14 @@ logger = get_logger(__name__)
 
 HOSTED_DIRECTORY: Final[Path] = DASHBOARD_DIRECTORY / "hosted_site"
 PFF_PREFIX: Final[str] = "pff_"
+LOCAL_TABLES: Final[tuple[str, ...]] = ("bronze.cfb_",)
+"""How the names of the tables never hosted start, besides PFF's."""
 PFF_STAT: Final[str] = "stat LIKE 'pff!_%' ESCAPE '!'"
 
 
-def is_pff_table(table: str) -> bool:
-    """Whether ``schema.name`` holds PFF's own data."""
-    return table.split(".")[1].startswith(PFF_PREFIX)
+def is_local_table(table: str) -> bool:
+    """Whether ``schema.name`` stays on this computer: PFF's own data, or raw college games."""
+    return table.split(".")[1].startswith(PFF_PREFIX) or table.startswith(LOCAL_TABLES)
 
 
 def filtered_table(
@@ -71,7 +74,7 @@ def filtered_snapshot(manifest: local.Manifest, source: Path, target: Path) -> l
     with local.staged_directory(target) as directory, duckdb.connect() as connection:
         connection.execute("SET enable_progress_bar = false")
         for entry in manifest.tables:
-            if not is_pff_table(entry.table):
+            if not is_local_table(entry.table):
                 (name,) = entry.files
                 tables.append(filtered_table(connection, entry, source / name, directory / name))
     return manifest.model_copy(
@@ -102,11 +105,11 @@ def hosted_page(manifest: local.Manifest, stability_page: str) -> str:
 
 
 def pff_left(directory: Path) -> list[str]:
-    """Everything PFF still in a hosted folder; empty means it may be uploaded."""
+    """Everything local-only still in a hosted folder; empty means it may be uploaded."""
     manifest = local.Manifest.model_validate_json(
         (directory / local.MANIFEST.name).read_text(encoding="utf-8")
     )
-    found = [entry.table for entry in manifest.tables if is_pff_table(entry.table)]
+    found = [entry.table for entry in manifest.tables if is_local_table(entry.table)]
     with duckdb.connect() as connection:
         for entry in manifest.tables:
             for name in entry.files:
@@ -146,7 +149,7 @@ def build(directory: Path = HOSTED_DIRECTORY) -> local.Manifest:
     (directory / local.PAGE.name).write_text(page, encoding="utf-8")
     found = pff_left(directory)
     if found:
-        raise RuntimeError(f"PFF data is still in the hosted copy: {found[:10]}")
+        raise RuntimeError(f"local-only data is still in the hosted copy: {found[:10]}")
     logger.info(
         "wrote %s: %d tables, %.0f MB, no PFF data",
         directory.name,

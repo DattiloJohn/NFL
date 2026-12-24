@@ -1,7 +1,8 @@
-"""Registry of the nflverse release files the warehouse ingests.
+"""Registry of the nflverse and sportsdataverse release files the warehouse ingests.
 
 Each :class:`Source` is one bronze table built from the files of one GitHub release of
-https://github.com/nflverse/nflverse-data. ``first_season`` is where the release's files start
+https://github.com/nflverse/nflverse-data or, for college football (``cfb_*``), of
+https://github.com/sportsdataverse/sportsdataverse-data. ``first_season`` is where the release's files start
 (measured 2026-12-19; column-level coverage is documented in docs/markdown/README.md).
 """
 
@@ -13,6 +14,9 @@ from pydantic import BaseModel, ConfigDict
 
 FIRST_SEASON: Final[int] = 1999
 """1999 is loaded as burn-in for rolling and rating features; analysis starts at 2000."""
+NFLVERSE: Final[str] = "nflverse/nflverse-data"
+SPORTSDATAVERSE: Final[str] = "sportsdataverse/sportsdataverse-data"
+"""ESPN's college football data, collected by the SportsDataverse project (CC BY 4.0)."""
 
 
 class Source(BaseModel):
@@ -28,6 +32,8 @@ class Source(BaseModel):
     """Columns identifying one row; empty when the source publishes no usable key."""
     season_from_file: bool = False
     """Add ``file_season`` from the file name, for a release whose rows lack their season."""
+    repository: str = NFLVERSE
+    """The GitHub repository that publishes the release."""
 
     @property
     def qualified_table(self) -> str:
@@ -133,4 +139,25 @@ SOURCES: Final[tuple[Source, ...]] = (
     ),
     Source(table="nfl_draft_picks", release_tag="draft_picks", file_pattern=_single("draft_picks")),
     Source(table="nfl_combine", release_tag="combine", file_pattern=_single("combine")),
+    Source(
+        table="cfb_player_games",
+        release_tag="espn_cfb_player_box",
+        file_pattern=_seasonal("player_box"),
+        key=("game_id", "athlete_id", "team_id", "category"),
+        repository=SPORTSDATAVERSE,
+    ),
+    Source(
+        table="cfb_teams",
+        release_tag="espn_cfb_teams",
+        file_pattern=_seasonal("cfb_teams"),
+        key=("season", "team_id"),
+        repository=SPORTSDATAVERSE,
+    ),
+    Source(
+        table="cfb_games",
+        release_tag="espn_cfb_schedules",
+        file_pattern=_seasonal("cfb_schedule"),
+        key=("game_id",),
+        repository=SPORTSDATAVERSE,
+    ),
 )

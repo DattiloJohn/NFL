@@ -3,7 +3,7 @@
 A definition is looked up in this order: written here for the table, the nflverse dictionary of
 the table's source, written here for every table, then any nflverse dictionary. The builder stops
 on a column nothing describes, so every exported column has a definition. PFF tables use
-:mod:`dashboards.pff_definitions` only.
+:mod:`dashboards.pff_definitions` only, college tables :mod:`dashboards.college_definitions`.
 """
 
 # ruff: noqa: E501  (one definition per line reads better than wrapped strings)
@@ -16,6 +16,7 @@ from functools import cache
 from pathlib import Path
 from typing import Final
 
+from dashboards.college_definitions import COLLEGE_COLUMNS
 from dashboards.pff_definitions import SUBSCRIPTION_PREFIX, pff_definition
 from src.nflverse.fetch import DICTIONARIES, dictionary_directory
 
@@ -516,6 +517,8 @@ def column_definition(
     """
     if table.startswith(SUBSCRIPTION_PREFIX):
         return TABLE_COLUMNS.get(table, {}).get(column) or pff_definition(column, siblings)
+    if table in COLLEGE_COLUMNS:
+        return COLLEGE_COLUMNS[table].get(column)
     folder = directory or dictionary_directory()
     hand = TABLE_COLUMNS.get(table, {}).get(column)
     if hand:

@@ -78,7 +78,8 @@ def test_current_asks_again_only_for_the_newest_weeks_and_totals(cache: Path) ->
     assert {item.season for item in again} == {2025}
     assert {item.part for item in again if item.part.startswith("w")} == {"w02", "w03"}
     assert {"reg", "regpo", "all", "t32"} <= {item.part for item in again}
-    assert all(item.season not in calendar for item in api_load.pending(calendar, current=False))
+    left = api_load.pending(calendar, current=False)
+    assert all(item.season not in calendar for item in left if not item.report.college)
 
 
 def test_reports_without_weekly_data_have_no_weekly_request_or_table() -> None:
@@ -174,3 +175,20 @@ def test_tables_load_keep_their_grain_and_skip_unchanged_files(cache: Path) -> N
     errors = api_load.load(connection, cache, force=True)
     assert len(errors) == 1 and "duplicate" in errors[0]
     assert len(connection.execute(query).fetchall()) == 2  # the last good table stays
+
+
+def test_college_reports_are_season_totals_in_their_own_tables() -> None:
+    """College asks PFF for its own league and never mixes with an NFL table or cache folder."""
+    everything = api_load.college_plan(2015)
+    assert {item.season for item in everything} == {2014, 2015}
+    assert {item.params["league"] for item in everything} == {"ncaa"}
+    weeks = ",".join(str(week) for week in range(21))  # without them all-star games are added in
+    assert {item.params["week"] for item in everything} == {weeks}
+    assert all(item.report.name.startswith("college_") for item in everything)
+    assert not any(item.report.college for item in api_load.plan({2025: [1]}))
+    for item in everything:
+        api_load.save(item.file, {})
+    assert {item.season for item in api_load.pending_college(2015)} == {2015}
+    tables = [table for table in api_load.TABLES if table.report.college]
+    assert all(table.name.startswith("bronze.pff_college_") for table in tables)
+    assert all(table.grain[0] == "season" for table in tables)

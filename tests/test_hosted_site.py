@@ -45,6 +45,9 @@ def snapshot(tmp_path: Path) -> tuple[Manifest, Path]:
         table(source, "gold.card", "SELECT * FROM (VALUES ('epa', 1), ('pff_yprr', 2)) t(stat, v)"),
         table(source, "silver.games", "SELECT 1 AS game"),
         table(source, "bronze.pff_week_grades", "SELECT 90 AS grade"),
+        table(source, "bronze.pff_college_passing_summary", "SELECT 90 AS grade"),
+        table(source, "bronze.cfb_player_games", "SELECT 1 AS game_id"),
+        table(source, "gold.college_player_season", "SELECT 1 AS season"),
     ]
     manifest = Manifest(
         built="2026-12-22T00:00:00-05:00",
@@ -61,7 +64,12 @@ def test_pff_tables_columns_and_card_rows_are_left_out(
 ) -> None:
     manifest, source = snapshot
     result = site.filtered_snapshot(manifest, source, tmp_path / "out")
-    assert [t.table for t in result.tables] == ["gold.player_season", "gold.card", "silver.games"]
+    assert [t.table for t in result.tables] == [
+        "gold.player_season",
+        "gold.card",
+        "silver.games",
+        "gold.college_player_season",
+    ]
     assert [c.name for c in result.tables[0].columns] == ["season", "epa"]
     assert result.tables[1].rows == 1
     assert result.total_bytes == sum(t.bytes for t in result.tables)
