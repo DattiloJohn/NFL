@@ -911,6 +911,23 @@ console.log(JSON.stringify([pairs.map(pair => ageToday(...pair)), ageToday("1996
     assert now.endswith(" (born May 21, 1996)")
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_pff_position_link_opens_the_players_own_position_online(tmp_path: Path) -> None:
+    script = f"""{pff_kind_helpers()}async {template_functions("availableRole")}
+let pffPositions = false, cards = true, rows = [{{ role: "LB" }}];
+const hasPffPositions = () => pffPositions, hasStatCards = () => cards, hasMainCard = role => role === "WR";
+const snapshotRows = async () => rows;
+const open = role => availableRole({{ role, player: "a", season: 2024 }});
+const online = [await open("PED"), await open("WR"), await open("K")];
+rows = [];
+const unknown = await open("PCB");
+pffPositions = true;
+const local = await open("PED");
+pffPositions = cards = false;
+console.log(JSON.stringify([online, unknown, local, await open("PCB"), await open("WR")]));"""
+    assert run_script(script, tmp_path) == [["LB", "WR", "K"], "DB", "PED", "QB", "WR"]
+
+
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
     card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
     assert "tatistics" not in card

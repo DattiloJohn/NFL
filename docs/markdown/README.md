@@ -23,12 +23,13 @@ python3 -m dashboards.serve                                # http://localhost:87
 python3 -m jupyterlab src/notebooks/NFLModel.ipynb         # the home-win model (§10)
 ```
 
-`python3 -m src.warehouse.daily_update` runs the download, bronze, silver, PFF, gold and dashboard
+`python3 -m src.warehouse.daily_update` runs the download, bronze, college, silver, PFF, gold and dashboard
 commands above (not `serve`, the CSV load or the stability build), with `--check` and `--validate`
-before the dashboard export. The order is download, bronze, silver,
+before the dashboard export. The order is download, bronze, college download and bronze, silver,
 PFF (`api_load --current`), gold, check, validate, dashboard, then the hosted copy and its upload
-(§13): PFF needs today's games and gold reads today's PFF tables. The whole run takes about 10 minutes, nearly all of it the PFF step. If the PFF step fails you get a notification and the rest still runs
-(gold then keeps the PFF tables it has).
+(§13): PFF needs today's games and gold reads today's PFF tables. The whole run takes about 10
+minutes, nearly all of it the PFF step. If a college or PFF step fails you get a notification and the
+rest still runs with the college files or PFF tables already held.
 
 ### PFF API
 
@@ -300,6 +301,7 @@ about 14 s to the gold build.
   off-ball linebackers, cornerbacks and safeties, beside DL, LB and DB. 542 of 14,936 qualified
   defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
   Whole-season, so never a model feature for a game of that season.
+  A link to one of these cards opens the player's own position on the public site.
 * **Positions.** QB, RB, WR, TE and TEAM keep their main card; these rows add to it (box columns the
   main card already shows are left out). DL, LB and DB (nflverse position groups, which often list
   edge rushers as LB), K and P have cards only here, and no player page.

@@ -192,12 +192,24 @@ function followAddress(first = false) {
   showCard();
 }
 
+/** The kind of card to open: a PFF position the page does not hold opens the player's own position instead. */
+async function availableRole({ role, player, season }) {
+  if (PFF_KINDS[role] && !hasPffPositions()) {
+    const [held] = hasStatCards() && player ? await snapshotRows(`SELECT role FROM gold.player_stat_card WHERE player_id = '${player}'
+      ORDER BY season = ${season ?? 0} DESC, season DESC LIMIT 1`) : [];
+    role = held?.role ?? baseRole(role);
+  }
+  return hasStatCards() || hasMainCard(role) ? role : "QB";
+}
+
 async function showCard() {
   const turn = ++view.token;
   const stale = () => turn !== view.token;
   $("pc-status").textContent = "Loading…";
   try {
-    if (PFF_KINDS[view.role] ? !hasPffPositions() : !hasStatCards() && !hasMainCard(view.role)) view.role = "QB";
+    const role = await availableRole(view);
+    if (stale()) return;
+    view.role = role;
     const seasons = await seasonsOf(view.role, defaultGroup(view.role));
     if (stale()) return;
     if (!seasons.includes(view.season)) view.season = seasons[0];
