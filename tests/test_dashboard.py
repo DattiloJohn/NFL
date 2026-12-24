@@ -868,6 +868,47 @@ console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, seaso
         ]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_chosen_pff_statistics_move_up_and_nothing_is_lost(tmp_path: Path) -> None:
+    picks = TEMPLATE[
+        TEMPLATE.index("const RECEIVER_PICKS") : TEMPLATE.index("function picksFirst(")
+    ]
+    script = f"""{picks}{template_functions("picksFirst")}
+const row = (stat, section, sort_order) => ({{ stat, label: stat, section, sort_order, value: 1 }});
+const hang = "pff_punting_summary__average_hangtime", net = "pff_punting_summary__average_net_yards";
+const set = "PFF summary · Punting";
+const rows = [row("yards", "Punting", 1000), row(net, set, 1383), row(hang, set, 1382)];
+const read = (role, rows) => picksFirst(role, rows).map(r => [r.section, r.label, r.value]);
+console.log(JSON.stringify([read("P", rows), read("TEAM", rows).length, Object.keys(PFF_PICKS.LB).length]));"""
+    punter, team, linebacker = run_script(script, tmp_path)
+    assert punter == [
+        ["PFF", "Punt hang time (s)", 1],
+        ["PFF", "Net yards per punt", 1],
+        ["Punting", "yards", 1],
+    ]
+    assert team == 3
+    assert linebacker == 9  # the overall grade is chosen for both the front seven and coverage
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_age_is_todays_and_the_birth_date_reads_month_day_year(tmp_path: Path) -> None:
+    script = f"""const ZONE = "America/New_York";
+{template_functions("ageToday")}
+const pairs = [["1996-05-21", "2026-12-24"], ["1996-05-21", "2026-05-21"], ["1996-05-21", "2026-05-20"],
+  ["1996-05-21", "2026-05-22"], ["2000-02-29", "2025-02-28"], ["2000-02-29", "2025-03-01"]];
+console.log(JSON.stringify([pairs.map(pair => ageToday(...pair)), ageToday("1996-05-21")]));"""
+    ages, now = run_script(script, tmp_path)
+    assert ages == [
+        "30 years 217 days (born May 21, 1996)",
+        "30 years 0 days (born May 21, 1996)",
+        "29 years 364 days (born May 21, 1996)",
+        "30 years 1 day (born May 21, 1996)",
+        "24 years 365 days (born February 29, 2000)",
+        "25 years 0 days (born February 29, 2000)",
+    ]
+    assert now.endswith(" (born May 21, 1996)")
+
+
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
     card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
     assert "tatistics" not in card

@@ -42,6 +42,34 @@ async function statGroups(role) {
 }
 const groupOptions = groups => [...groups].map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join("");
 
+// ---- the PFF statistics chosen for the top of the card, by position: the column and the name it shows there.
+// They join the main card's PFF section, or start the card of a position without one; every other statistic stays below.
+const RECEIVER_PICKS = { pff_receiving_summary__avg_depth_of_target: "PFF average depth of target",
+  pff_receiving_summary__yards_after_catch_per_reception: "PFF yards after catch per reception" };
+const FRONT_SEVEN_PICKS = { pff_defense_summary__grades_defense: "PFF defense grade", pff_defense_summary__grades_pass_rush_defense: "PFF pass-rush grade",
+  pff_defense_summary__grades_run_defense: "PFF run-defense grade", pff_pass_rush_summary__pass_rush_win_rate: "Pass-rush win %",
+  pff_position_pass_rush__double_team_rate: "Double-team %" };
+const COVERAGE_PICKS = { pff_defense_summary__grades_defense: "PFF defense grade", pff_defense_summary__grades_coverage_defense: "PFF coverage grade",
+  pff_defense_summary__grades_tackle: "PFF tackling grade", pff_coverage_summary__yards_per_coverage_snap: "Yards allowed per coverage snap",
+  pff_coverage_summary__catch_rate: "Catch % allowed" };
+const PFF_PICKS = {
+  QB: { pff_position_passing__accuracy_oe: "Accuracy over expected",
+    pff_passing_summary__avg_time_to_throw: "PFF average time to throw (s)", pff_passing_summary__avg_depth_of_target: "PFF average depth of target" },
+  RB: { pff_rushing_summary__yards_after_contact: "Yards after contact", pff_rushing_summary__avoided_tackles: "Avoided tackles on runs",
+    pff_position_rushing__carry_share: "Carry share" },
+  WR: RECEIVER_PICKS, TE: RECEIVER_PICKS, DL: FRONT_SEVEN_PICKS, LB: { ...FRONT_SEVEN_PICKS, ...COVERAGE_PICKS }, DB: COVERAGE_PICKS,
+  K: { pff_kicking_summary__average_hangtime: "Kickoff hang time (s)" },
+  P: { pff_punting_summary__average_hangtime: "Punt hang time (s)", pff_punting_summary__average_net_yards: "Net yards per punt",
+    pff_punting_summary__inside_twenties: "Punts inside the 20" },
+};
+
+/** The card's rows with the chosen PFF statistics moved up, after the main card's own and before the long tables'. */
+function picksFirst(role, rows) {
+  const names = PFF_PICKS[role] ?? {}, order = Object.keys(names);
+  return rows.map(r => Object.hasOwn(names, r.stat) ? { ...r, label: names[r.stat], section: "PFF", sort_order: 900 + order.indexOf(r.stat) } : r)
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
 // ---- formatting
 const isNum = v => typeof v === "number" && Number.isFinite(v);
 const fixed = (v, d = 1) => isNum(v) ? v.toFixed(d) : "—";
@@ -53,6 +81,15 @@ const notes = (...lines) => `<div class="pp-note">${lines.map(l => `<p>${l}</p>`
 const weekName = (week, type) => type === "REG" || type === undefined ? `Week ${week}` : ({ WC: "Wild card", DIV: "Divisional", CON: "Conference", SB: "Super Bowl" }[type] || `Playoffs, week ${week}`);
 const playerLink = (id, name, role, season) => ID_SHAPE.test(id ?? "") && Object.hasOwn(CARD_ROLES, role)
   ? `<a href="#player=${id}&role=${role}&season=${season}">${esc(name)}</a>` : esc(name ?? "—");
+
+/** The age today and the date of birth, such as "30 years 217 days (born May 21, 1996)"; both dates are YYYY-MM-DD. */
+function ageToday(born, today = new Date().toLocaleDateString("en-CA", { timeZone: ZONE })) {
+  const [year, month, day] = born.split("-").map(Number);
+  const years = Number(today.slice(0, 4)) - year - (today.slice(5) < born.slice(5) ? 1 : 0);   // one less before this year's birthday
+  const days = Math.round((Date.parse(today) - Date.UTC(year + years, month - 1, day)) / 86400000);
+  const date = new Date(born).toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
+  return `${years} years ${days} day${days === 1 ? "" : "s"} (born ${date})`;
+}
 
 // ---- the address: #player=…&role=…&season=…&panel=…
 function cardAddress() {
@@ -222,19 +259,17 @@ async function showCardRows(chosen, stale) {
   const isTeam = role === "TEAM", hasPage = Object.hasOwn(CARD_ROLES, role);
   const rival = view.other ? view.players.find(p => p.player_id === view.other) : undefined;
   const [mine, theirs] = await Promise.all([cardSql(view), rival && cardSql({ ...view, player: view.other })]
-    .map(sql => sql ? snapshotRows(sql) : []));
+    .map(async sql => sql ? picksFirst(role, await snapshotRows(sql)) : []));
   const [rows, rivalRows] = rival ? alignedRows(mine, theirs) : [mine, null];
   const bio = !isTeam && TABLES.has("silver.players")
-    ? (await snapshotRows(`SELECT position, date_sub('year', birth_date, make_date(${season}, 9, 1)) AS age,
-          date_diff('day', birth_date + to_years(date_sub('year', birth_date, make_date(${season}, 9, 1))), make_date(${season}, 9, 1)) AS age_days,
-          strftime(birth_date, '%-d %B %Y') AS born, college, draft_year, draft_round, draft_pick
+    ? (await snapshotRows(`SELECT position, strftime(birth_date, '%Y-%m-%d') AS born, college, draft_year, draft_round, draft_pick
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
   if (stale()) return;
   const facts = rival && isTeam ? [`${season} regular season`] : isTeam ? [
     `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`, record(chosen), `${chosen.games} games`,
   ] : [
     `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, bio?.position ? esc(bio.position) : null,
-    isNum(bio?.age) ? `${bio.age} years ${bio.age_days} days on 1 September ${season} (born ${bio.born})` : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
+    bio?.born ? ageToday(bio.born) : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
     bio?.draft_pick ? `drafted ${bio.draft_year}, round ${bio.draft_round}, pick ${bio.draft_pick}` : (bio?.college ? esc(bio.college) : null),
   ].filter(Boolean);
   $("pp-head").innerHTML = facts.map(f => `<span>${f}</span>`).join("");
