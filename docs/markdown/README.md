@@ -420,6 +420,15 @@ Rates they follow the qualified, so one kick made does not lead). The card's hid
 affect the leaderboard. The table is shared (`28b_leaderboard.js` in sports-core's page);
 `cardCells` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js` reads the card tables for it.
 
+Settings → **Football** picks **NFL** (the default) or **College**, on the public site too. It limits the
+tables the Explorer and Data tabs list, sets the title (NFL Analysis or College Football Analysis) and is
+saved in the browser. College tables are `bronze.cfb_*`, `bronze.pff_college_*` and `college_*` in silver and
+gold. Games, Percentile card, Leaderboard and Stat stability hold NFL numbers, so College has no such tabs, and
+a link to one of them or to a player switches to the NFL. A query can still name a table of the other one, and an
+NFL player keeps his College panel. Each choice keeps its own chart, query text, run history and joins. Saved
+queries and charts are also separate on the public site; the local server keeps one list for both. Code: `00a_nfl_or_college.js` and
+`29b_other_football.js` in `dashboards/nfl_analysis_page/scripts/`.
+
 Settings → Theme includes Parchment (the default) and Parchment dark, which share one set of layout
 rules (`[data-theme^="parchment"]` in the shared page's `styles/3_theme_details.css`) and differ in colors.
 

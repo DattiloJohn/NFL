@@ -952,6 +952,46 @@ console.log(JSON.stringify([online, unknown, local, hosted, await open("PCB"), a
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_football_setting_picks_the_tables_and_a_link_to_a_player_the_nfl(
+    tmp_path: Path,
+) -> None:
+    pattern = TEMPLATE[TEMPLATE.index("const isCollegeTable") :].split("\n", 1)[0]
+    script = f"""{pattern}
+{template_functions("footballFor")}
+const tables = ["gold.college_player_season", "silver.college_players", "bronze.cfb_games",
+  "bronze.pff_college_pbes", "gold.player_season", "bronze.pff_season_pbes", "bronze.nfl_players"];
+const chosen = [[null, ""], ["college", ""], ["college", "#tab=data"], ["college", "#player=1&role=QB"],
+  ["college", "#tab=leaderboard"], ["other", ""]].map(pair => footballFor(...pair));
+console.log(JSON.stringify([tables.map(isCollegeTable), chosen]));"""
+    assert run_script(script, tmp_path) == [
+        [True, True, True, True, False, False, False],
+        ["nfl", "college", "college", "nfl", "nfl", "nfl"],
+    ]
+    # it filters the list before the shared page reads it, and lets go of it only after the tabs are chosen
+    order = ["const otherTables", "const DATA =", "if (GAMES_TABLES.every", "TABLES.has ="]
+    assert [TEMPLATE.index(part) for part in order] == sorted(map(TEMPLATE.index, order))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_college_query_can_name_an_nfl_table_of_a_schema_college_has_no_table_in(
+    tmp_path: Path,
+) -> None:
+    own_script = OWN_PAGE_FILES / "scripts" / "29b_other_football.js"
+    script = f"""const DATA = {{ tables: [{{ table: "gold.college_player_season", schema: "gold" }}] }};
+const TABLES = new Map(DATA.tables.map(t => [t.table, t]));
+const otherTables = new Map([["bronze.nfl_players", {{ table: "bronze.nfl_players", schema: "bronze" }}]]);
+function referencedTables() {{ return []; }}
+{own_script.read_text(encoding="utf-8")}
+console.log(JSON.stringify([referencedTables('SELECT * FROM gold.college_player_season c JOIN ' +
+  'BRONZE."nfl_players" p ON p.gsis_id = c.player_id JOIN gold.none n USING (season) JOIN bronze.nfl_players'),
+  [...TABLES.keys()]]));"""
+    assert run_script(script, tmp_path) == [
+        ["gold.college_player_season", "bronze.nfl_players"],
+        ["gold.college_player_season"],
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_plural_of_a_card_kind(tmp_path: Path) -> None:
     start = TEMPLATE.index("const plural")
     script = f"""{TEMPLATE[start : TEMPLATE.index(chr(10), start)]}
