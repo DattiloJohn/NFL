@@ -13,7 +13,7 @@ import duckdb
 import pytest
 
 from dashboards.build_nfl_analysis_dashboard import template
-from tests.test_dashboard import position_kind_helpers
+from tests.test_dashboard import position_kind_helpers, run_script, template_functions
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -72,7 +72,7 @@ def leader_rows(
     connection: duckdb.DuckDBPyConnection, tmp_path: Path, **choice: Any
 ) -> list[tuple[Any, ...]]:
     """``(stat, id, place, level)`` of the rows the page's query returns for one choice, in order."""
-    options = {"role": "QB", "season": 2024, "stat": "", "qualified": True, "limit": 5, **choice}
+    options = {"role": "QB", "main": True, "season": 2024, "stat": "", "qualified": True, "limit": 5, **choice}
     sql = page_sql("leaderSql", tmp_path, options)
     return connection.execute(
         f"SELECT stat, id, place, level FROM ({sql}) ORDER BY stat, line"
@@ -99,19 +99,37 @@ def add_stat_cards(connection: duckdb.DuckDBPyConnection) -> None:
     )
 
 
-def test_long_table_groups_rank_their_own_statistics(
+def test_the_long_tables_rank_every_set_together(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
     add_stat_cards(cards)
-    rows = leader_rows(cards, tmp_path, role="DL", group="box")
+    rows = leader_rows(cards, tmp_path, role="DL", main=False)
     assert [row[:3] for row in rows] == [
         ("missed", "a", 1),
         ("missed", "b", 2),
+        ("pff_d__grade", "a", 1),
         ("sacks", "b", 1),
         ("sacks", "a", 2),
     ]
-    assert [row[:2] for row in leader_rows(cards, tmp_path, role="DL", group="pff_summary")] == [
-        ("pff_d__grade", "a")
+
+
+def test_the_leaderboard_lists_every_set_without_a_menu(tmp_path: Path) -> None:
+    assert "lb-group" not in template()
+    script = f"""{position_kind_helpers()}async {template_functions("leaderStats")}
+const positionSource = () => undefined, hasStatCards = () => true, hasMainCard = role => role === "QB";
+const cardCatalogue = async () => [{{ role: "QB", stat: "epa", section: "Passing" }}];
+const statCatalogue = async () => [{{ role: "K", stat: "fg_pct", section: "Rates", stat_group: "box" }},
+  {{ role: "QB", stat: "sacks", section: "Passing", stat_group: "box" }},
+  {{ role: "QB", stat: "grade", section: "Passing", stat_group: "pff_summary", group_label: "PFF summary" }}];
+const read = async role => (await leaderStats(role)).map(s => [s.stat, s.section, Boolean(s.main)]);
+console.log(JSON.stringify([await read("QB"), await read("K")]));"""
+    assert run_script(script, tmp_path) == [
+        [
+            ["epa", "Passing", True],
+            ["sacks", "Passing", False],
+            ["grade", "PFF summary · Passing", False],
+        ],
+        [["fg_pct", "Rates", False]],
     ]
 
 
@@ -128,7 +146,7 @@ def test_the_unqualified_follow_the_qualified_in_the_kicking_rates(
         "stat, value, 50 AS percentile FROM (VALUES ('once', false, 100.0), ('best', true, 100.0), "
         "('next', true, 90.0)) t(player, qualified, value), (VALUES ('fg_pct'), ('fg_made')) s(stat)"
     )
-    rows = leader_rows(cards, tmp_path, role="K", group="box", qualified=False)
+    rows = leader_rows(cards, tmp_path, role="K", main=False, qualified=False)
     assert [row[1:] for row in rows if row[0] == "fg_pct"] == [
         ("best", 1, 1),
         ("next", 2, 1),

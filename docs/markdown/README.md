@@ -374,9 +374,8 @@ Analysis does: the main card's (QB, RB, WR, TE, Team), then the rest of the box 
 section names, then each PFF set under its own name. The PFF
 statistics named in `PFF_PICKS` (`29a_cards_and_games.js`) move up: into the main card's PFF section, or to the
 top for defenders, kickers and punters; a pick has one row, so it leaves its set. On this computer that is up to about 1,200
-rows for a quarterback; the public site has no PFF rows. The leaderboard keeps its **Statistics**
-selector: **Main card**, **Box score**, **PFF summary** and each PFF split; Defensive linemen, Linebackers,
-Defensive backs, Kickers and Punters start on Box score. A player page is
+rows for a quarterback; the public site has no PFF rows. The leaderboard lists the same statistics in the same order, also without a
+menu of sets, but leaves the `PFF_PICKS` in their sets. A player page is
 `#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
 day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
 three directions for a pass, so the maps are grids, not field charts. Beside the player's name is the age
@@ -411,7 +410,8 @@ still drop one of the two changes; tabs of one address cannot.
 The **Leaderboard** tab (`#tab=leaderboard`) ranks every statistic shown on the percentile cards, by
 card kind and season (or **All seasons**, the best single seasons). **All statistics** shows every
 statistic in its own scrolling list, grouped as on the card (with **All seasons**, the first 100 of
-each; in a group other than the main card, which can hold hundreds of statistics, the first 10); choosing one (or clicking its title) gives the full table with a percentile bar, and a name opens
+each; of the statistics beyond the main card, which can be hundreds, the first 10, and those without a value
+that season are left out); choosing one (or clicking its title) gives the full table with a percentile bar, and a name opens
 that card. **Rows** is All by default and can be cut to 5, 10, 25, 50 or 100. Ranking is by value, not by percentile: a lower-is-better
 statistic starts at its smallest value, a neutral one at its largest, and ties share a rank. Percentiles
 are always within their own season. Every player with a value is listed, so

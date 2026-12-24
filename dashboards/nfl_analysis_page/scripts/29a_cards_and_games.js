@@ -36,19 +36,10 @@ const view = { role: "QB", season: null, player: null, panel: "grid", stat: "ppr
 const STAT_TABLES = ["gold.player_stat_card", "gold.team_stat_card", "gold.stat_catalogue"];
 const hasStatCards = () => STAT_TABLES.every(t => TABLES.has(t));
 const hasMainCard = role => Object.hasOwn(CARD_ROLES, role) || role === "TEAM";
-const defaultGroup = role => hasMainCard(role) ? "main" : "box";
 const plural = name => name.endsWith("man") ? `${name.slice(0, -3)}men` : name.endsWith("y") ? `${name.slice(0, -1)}ies` : `${name}s`;
 const cardKinds = () => Object.keys(CARD_KINDS).filter(role => POSITION_KINDS[role] ? positionSource() : hasStatCards() || hasMainCard(role))
   .map(role => `<option value="${role}">${plural(kindTitle(role))}${MORE_ROLES[role] && isDefense(role) && positionSource() ? ` (${POSITION_SOURCES[positionSource()].without})` : ""}</option>`).join("");
 const statCatalogue = () => cached("stat_catalogue", () => snapshotRows("SELECT * FROM gold.stat_catalogue ORDER BY role, sort_order"));
-
-/** The statistic sets a card kind offers, in card order. */
-async function statGroups(role) {
-  const groups = new Map(hasMainCard(role) ? [["main", "Main card"]] : []);
-  if (hasStatCards()) for (const row of await statCatalogue()) if (row.role === baseRole(role)) groups.set(row.stat_group, row.group_label);
-  return groups;
-}
-const groupOptions = groups => [...groups].map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join("");
 
 // ---- the PFF statistics chosen for the top of the card, by position: the column and the name it shows there.
 // They join the main card's PFF section, or start the card of a position without one; every other statistic stays below.
@@ -122,10 +113,9 @@ function writeAddress() {
 // ================================================================ the percentile card
 const cardSeasons = () => cached("seasons", () => snapshotRows("SELECT DISTINCT season FROM gold.player_season_card ORDER BY season DESC").then(rows => rows.map(r => r.season)));
 
-/** The seasons a statistic set has: PFF's start later than the box score's. */
-const seasonsOf = (role, group) => group === "main" ? cardSeasons() : cached(`seasons|${role}|${group}`, () => snapshotRows(
-  `SELECT DISTINCT season FROM gold.${role === "TEAM" ? "team" : "player"}_stat_card
-   WHERE ${role === "TEAM" ? "" : `${roleFilter(role)} AND `}stat_group = '${group}' ORDER BY season DESC`).then(rows => rows.map(r => r.season)));
+/** The seasons a card kind has. */
+const seasonsOf = role => hasMainCard(role) ? cardSeasons() : cached(`seasons|${role}`, () => snapshotRows(
+  `SELECT DISTINCT season FROM gold.player_stat_card WHERE ${roleFilter(role)} AND stat_group = 'box' ORDER BY season DESC`).then(rows => rows.map(r => r.season)));
 
 // the statistic whose leaders come first in the picker of a position without a main card
 const HEADLINE = { DL: "def_sacks", LB: "def_sacks", DB: "def_pass_defended", K: "fg_made", P: "pt_yards" };
@@ -225,7 +215,7 @@ async function showCard() {
     const role = await availableRole(view);
     if (stale()) return;
     view.role = role;
-    const seasons = await (isDefense(view.role) ? cardSeasons() : seasonsOf(view.role, defaultGroup(view.role)));   // a defender's card may change with the season
+    const seasons = await (isDefense(view.role) ? cardSeasons() : seasonsOf(view.role));   // a defender's card may change with the season
     if (stale()) return;
     if (!seasons.includes(view.season)) view.season = seasons[0];
     $("pc-season").innerHTML = seasons.map(s => `<option value="${s}">${s}</option>`).join("");
@@ -387,17 +377,26 @@ $("pc-body").addEventListener("focusin", e => {
 $("pc-body").addEventListener("focusout", () => { tip.hidden = true; });
 
 // ================================================================ the leaderboard: every statistic on the cards, ranked
-const leaders = { role: "QB", group: "main", season: null, stat: "", qualified: false, limit: 0, token: 0 };   // season 0 = all seasons, limit 0 = every row
+const leaders = { role: "QB", season: null, stat: "", qualified: false, limit: 0, token: 0 };   // season 0 = all seasons, limit 0 = every row
 const OVERVIEW_ALL_SEASONS_ROWS = 100;   // every season of every statistic at once is too much for one page
-const OVERVIEW_GROUP_ROWS = 10;          // a long-table set holds hundreds of statistics
+const OVERVIEW_LONG_ROWS = 10;           // the long tables hold hundreds of statistics
 const cardCatalogue = () => cached("card_statistics", () => snapshotRows("SELECT * FROM gold.card_statistics ORDER BY role, sort_order"));
 
-/** Every row of each statistic (or of one), or its first `limit`. A lower-is-better statistic starts at its smallest value. */
-function leaderSql({ role, group = "main", season, stat, qualified, limit }) {
-  const team = role === "TEAM", main = group === "main";
+/** A card kind's statistics in the card's order: the main card's (`main`), then the long tables', PFF's under the name of their set. */
+async function leaderStats(role) {
+  const own = rows => rows.filter(s => s.role === baseRole(role));
+  const [main, others] = await Promise.all([hasMainCard(role) ? cardCatalogue() : [], hasStatCards() ? statCatalogue() : []]);
+  return [...own(main).map(s => ({ ...s, main: true })),
+    ...own(others).map(s => s.stat_group === "box" ? s : { ...s, section: `${s.group_label} · ${s.section}` })];
+}
+
+/** Every row of each statistic (or of one) of the main card or of the long tables, or its first `limit`.
+ *  A lower-is-better statistic starts at its smallest value. */
+function leaderSql({ role, main, season, stat, qualified, limit }) {
+  const team = role === "TEAM";
   const who = team ? "c.team AS id, c.team_name AS name, c.wins, c.losses, c.ties, true AS qualified"
     : "c.player_id AS id, c.player_name AS name, c.games, c.qualified";
-  const where = [team ? null : roleFilter(role, "c."), main ? null : `c.stat_group = '${group}'`,
+  const where = [team ? null : roleFilter(role, "c."),
     season ? `c.season = ${season}` : null, stat ? `c.stat = '${stat}'` : null,
     !team && qualified ? "c.qualified" : null, "c.value IS NOT NULL"].filter(Boolean).join(" AND ");
   // kickers' and punters' rates: one kick made is 100%, so those below the minimum follow the qualified
@@ -417,10 +416,9 @@ function leaderSql({ role, group = "main", season, stat, qualified, limit }) {
 function startLeaderboard() {
   $("lb-role").innerHTML = cardKinds();
   $("lb-controls").addEventListener("change", e => {
-    Object.assign(leaders, { role: $("lb-role").value, group: $("lb-group").value, stat: $("lb-stat").value,
+    Object.assign(leaders, { role: $("lb-role").value, stat: $("lb-stat").value,
       season: Number($("lb-season").value), limit: Number($("lb-limit").value), qualified: $("lb-qualified").checked });
-    if (e.target.id === "lb-role") leaders.group = defaultGroup(leaders.role);
-    if (e.target.id === "lb-role" || e.target.id === "lb-group") leaders.stat = "";
+    if (e.target.id === "lb-role") leaders.stat = "";
     showBoard();
   });
   $("lb-body").addEventListener("click", e => {
@@ -435,34 +433,32 @@ async function showBoard() {
   const stale = () => turn !== leaders.token;
   $("lb-status").textContent = "Loading…";
   try {
-    const groups = await statGroups(leaders.role);
+    const [stats, seasons] = await Promise.all([leaderStats(leaders.role), seasonsOf(leaders.role)]);
     if (stale()) return;
-    if (!groups.has(leaders.group)) leaders.group = defaultGroup(leaders.role);
-    const main = leaders.group === "main";
-    const [catalogue, seasons] = await Promise.all([main ? cardCatalogue() : statCatalogue(), seasonsOf(leaders.role, leaders.group)]);
-    if (stale()) return;
-    const stats = catalogue.filter(s => s.role === baseRole(leaders.role) && (main || s.stat_group === leaders.group));
     const one = stats.find(s => s.stat === leaders.stat);
     leaders.stat = one?.stat ?? "";                      // another card kind may not have the statistic
     if (leaders.season === null || (leaders.season && !seasons.includes(leaders.season))) leaders.season = seasons[0];
     $("lb-role").value = leaders.role;
-    $("lb-group").innerHTML = groupOptions(groups);
-    $("lb-group").value = leaders.group;
-    $("lb-group-field").hidden = groups.size < 2;
     $("lb-stat").innerHTML = `<option value="">All statistics</option>` + [...Map.groupBy(stats, s => s.section)].map(([title, part]) =>
       `<optgroup label="${esc(title)}">${part.map(s => `<option value="${esc(s.stat)}">${esc(s.label)}</option>`).join("")}</optgroup>`).join("");
     $("lb-stat").value = leaders.stat;
     $("lb-season").innerHTML = `<option value="0">All seasons</option>` + seasons.map(s => `<option value="${s}">${s}</option>`).join("");
     $("lb-season").value = leaders.season;
     $("lb-qualified-field").hidden = leaders.role === "TEAM";
-    const cap = one ? 0 : !main ? OVERVIEW_GROUP_ROWS : leaders.season ? 0 : OVERVIEW_ALL_SEASONS_ROWS;
-    const capped = cap > 0 && (!leaders.limit || leaders.limit > cap);
-    const rows = await snapshotRows(leaderSql({ ...leaders, limit: capped ? cap : leaders.limit }));
+    // the overview's two halves: the main card's statistics, and the long tables' with fewer rows of each
+    const cuts = [];
+    const rows = (await Promise.all([true, false].map(main => {
+      if (!(one ? [one] : stats).some(s => Boolean(s.main) === main)) return [];
+      const cap = one ? 0 : !main ? OVERVIEW_LONG_ROWS : leaders.season ? 0 : OVERVIEW_ALL_SEASONS_ROWS;
+      const capped = cap > 0 && (!leaders.limit || leaders.limit > cap);
+      if (capped) cuts.push(`first ${cap} of each${main ? " on the main card" : hasMainCard(leaders.role) ? " beyond the main card" : ""}`);
+      return snapshotRows(leaderSql({ ...leaders, main, limit: capped ? cap : leaders.limit }));
+    }))).flat();
     if (stale()) return;
     $("lb-body").innerHTML = one ? leaderTable(one, rows) : leaderOverview(stats, Map.groupBy(rows, r => r.stat));
     const pool = leaders.role === "TEAM" ? "All teams" : leaders.qualified ? "Qualified players only" : "All players, qualified or not";
     const marked = leaders.role === "TEAM" || leaders.qualified ? "" : " · † below the qualifying minimum";
-    const cut = capped ? ` · first ${cap} of each here: choose a statistic for all of them` : "";
+    const cut = cuts.length ? ` · ${cuts.join(", ")}: choose a statistic for all of them` : "";
     $("lb-status").textContent = `${pool} · percentiles rank within each season${marked}${cut}`;
   } catch (error) {
     if (!stale()) { $("lb-body").innerHTML = ""; $("lb-status").textContent = `The leaderboard could not be read: ${error.message}`; }
@@ -485,12 +481,13 @@ function leaderTable(stat, rows) {
     (FORMATS[stat.number_format] || whole)(r.value),
     `<div class="pc-track lb-track">${percentileTrack(r.percentile, stat.direction === "neutral", r.qualified)}</div>`]);
   const count = `${rows.length.toLocaleString()} ${team ? "team" : "player"}${all ? " season" : ""}${rows.length === 1 ? "" : "s"}`;
-  const named = leaders.group === "main" ? stat.label : `${stat.section} · ${stat.label}`;   // a long-table label repeats across sections
+  const named = stat.main ? stat.label : `${stat.section} · ${stat.label}`;   // a long-table label repeats across sections
   return `<p class="status">${esc(named)}, ${leaderOrder(stat)} · ${count}.</p>${dataTable(head, cells)}`;
 }
 
-/** Every statistic of the card kind with its first rows, grouped as on the card. */
+/** Every statistic of the card kind with its first rows, grouped as on the card. The long tables' without any that season are left out. */
 function leaderOverview(stats, byStat) {
+  stats = stats.filter(s => s.main || byStat.has(s.stat));
   const block = stat => {
     const rows = byStat.get(stat.stat) ?? [], value = FORMATS[stat.number_format] || whole;
     const last = rows.at(-1), more = last ? last.level - rows.filter(r => r.value === last.value).length : 0;
