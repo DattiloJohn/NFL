@@ -113,18 +113,6 @@ def test_long_table_groups_rank_their_own_statistics(
     ]
 
 
-def test_a_long_card_lists_what_the_player_holds_in_the_group(
-    cards: duckdb.DuckDBPyConnection, tmp_path: Path
-) -> None:
-    add_stat_cards(cards)
-    choice = {"role": "DL", "group": "box", "season": 2024, "player": "b"}
-    sql = page_sql("cardSql", tmp_path, choice)
-    assert cards.execute(f"SELECT stat, value FROM ({sql}) ORDER BY sort_order").fetchall() == [
-        ("sacks", 9.0),
-        ("missed", 6.0),
-    ]
-
-
 def test_the_best_value_comes_first_whichever_way_is_better(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:

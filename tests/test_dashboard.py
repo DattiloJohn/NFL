@@ -798,8 +798,7 @@ def test_two_cards_line_up_and_the_address_names_both(tmp_path: Path) -> None:
     script = f"""{template_functions("alignedRows", "cardAddress")}
 const row = (stat, sort_order, value) => ({{ stat, sort_order, value, percentile: 50 }});
 const sides = alignedRows([row("yards", 2, 10)], [row("yards", 2, 20), row("games", 1, 3)]);
-const defaultGroup = () => "main";
-const view = {{ role: "QB", season: 2024, player: "a", panel: "grid", group: "main", other: "b" }};
+const view = {{ role: "QB", season: 2024, player: "a", panel: "grid", other: "b" }};
 const both = cardAddress(); view.other = null;
 const shown = sides.map(rows => rows.map(r => [r.stat, r.value, r.percentile]));
 console.log(JSON.stringify([shown, both, cardAddress()]));"""
@@ -808,3 +807,56 @@ console.log(JSON.stringify([shown, both, cardAddress()]));"""
         "#player=a&role=QB&season=2024&panel=grid&vs=b",
         "#player=a&role=QB&season=2024&panel=grid",
     ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_card_holds_every_statistic_the_main_ones_first(tmp_path: Path) -> None:
+    """The page's own query, run by DuckDB: no menu picks a set, and another player's rows stay out."""
+    script = f"""{template_functions("cardSql")}
+const hasMainCard = role => role === "QB", hasStatCards = () => true;
+console.log(JSON.stringify(["QB", "K"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
+    quarterback, kicker = run_script(script, tmp_path)
+    with duckdb.connect() as connection:
+        connection.execute("""
+            CREATE SCHEMA gold;
+            CREATE TABLE gold.card_statistics AS SELECT 'QB' AS role, * FROM (VALUES
+                ('yards', 'Yards', 'Passing', 0), ('epa', 'EPA', 'Efficiency', 9)
+            ) AS t(stat, label, section, sort_order);
+            CREATE TABLE gold.stat_catalogue AS SELECT * FROM (VALUES
+                ('QB', 'pff', 'PFF summary', 'grade', 'Grade', 'Passing', 1),
+                ('QB', 'box', 'Box score', 'sacks', 'Sacks', 'Passing', 0),
+                ('QB', 'box', 'Box score', 'punts', 'Punts', 'Punting', 2),
+                ('K', 'box', 'Box score', 'made', 'Made', 'Field goals', 0)
+            ) AS t(role, stat_group, group_label, stat, label, section, sort_order);
+            ALTER TABLE gold.card_statistics ADD COLUMN direction VARCHAR;
+            ALTER TABLE gold.card_statistics ADD COLUMN number_format VARCHAR;
+            ALTER TABLE gold.card_statistics ADD COLUMN source VARCHAR;
+            ALTER TABLE gold.stat_catalogue ADD COLUMN direction VARCHAR;
+            ALTER TABLE gold.stat_catalogue ADD COLUMN number_format VARCHAR;
+            ALTER TABLE gold.stat_catalogue ADD COLUMN source VARCHAR;
+            CREATE TABLE gold.player_season_card AS SELECT * FROM (VALUES
+                ('QB', 2024, 'a', 'yards', 10, 60, true), ('QB', 2024, 'b', 'epa', 7, 90, true),
+                ('QB', 2023, 'a', 'epa', 5, 50, true)
+            ) AS t(role, season, player_id, stat, value, percentile, qualified);
+            CREATE TABLE gold.player_stat_card AS SELECT * FROM (VALUES
+                ('QB', 2024, 'a', 'pff', 'grade', 80, 70, true),
+                ('QB', 2024, 'a', 'box', 'sacks', 3, 40, true),
+                ('QB', 2024, 'b', 'box', 'punts', 1, 99, true),
+                ('K', 2024, 'a', 'box', 'made', 20, 55, false)
+            ) AS t(role, season, player_id, stat_group, stat, value, percentile, qualified);
+        """)
+        wanted = "SELECT section, stat, value, percentile, qualified FROM"
+        assert connection.execute(f"{wanted} ({quarterback})").fetchall() == [
+            ("Passing", "yards", 10, 60, True),
+            ("Efficiency", "epa", None, None, None),  # the main card says what is not held
+            ("Passing", "sacks", 3, 40, True),  # listed with the main card's Passing
+            ("PFF summary · Passing", "grade", 80, 70, True),
+        ]
+        assert connection.execute(f"{wanted} ({kicker})").fetchall() == [
+            ("Field goals", "made", 20, 55, False)
+        ]
+
+
+def test_the_percentile_card_has_no_menu_of_statistics() -> None:
+    card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
+    assert "tatistics" not in card

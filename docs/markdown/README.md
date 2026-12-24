@@ -313,9 +313,12 @@ included; DuckDB-WASM in the page reads them. The build fails if a column has no
 publishes no column dictionary, so its hover text starts with `PFF:` and is read from the column's
 name (`dashboards/pff_definitions.py`: the split `left_deep_`, `blitz_`, a grade, a rank); a name
 it cannot read gets its words. A nested PFF column (a team or score record) is exported as JSON
-text. The card and leaderboard have a **Statistics** selector: **Main card** (QB, RB, WR, TE, Team),
-**Box score**, **PFF summary** and each PFF split (`&group=<name>` in the address when not the default);
-Defensive linemen, Linebackers, Defensive backs, Kickers and Punters start on Box score. A player page is
+text. The percentile card shows every statistic the player or team has, with no menu of sets, as Baseball
+Analysis does: the main card's (QB, RB, WR, TE, Team), then the rest of the box score under the same
+section names, then each PFF set under its own name. On this computer that is up to about 1,200
+rows for a quarterback; the public site has no PFF rows. The leaderboard keeps its **Statistics**
+selector: **Main card**, **Box score**, **PFF summary** and each PFF split; Defensive linemen, Linebackers,
+Defensive backs, Kickers and Punters start on Box score. A player page is
 `#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
 day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
 three directions for a pass, so the maps are grids, not field charts. Offensive linemen have no
@@ -324,8 +327,7 @@ cards, and defenders, kickers and punters no player page.
 Any card can be read **side by side with** another player of the same kind, or another team, of the
 same season: type part of a name in the box (`&vs=<id>` in the address; an empty box ends the
 comparison). There is one column for each, rows lined up statistic by statistic, with the same values and
-percentiles as on their own cards. A statistic only one of them has shows as not held for the other; **Choose statistics** hides it
-from both.
+percentiles as on their own cards. A statistic only one of them has shows as not held for the other.
 
 The Explorer holds at most 40 million values at once, so **Rows** on a long table shows the columns
 that fit (27 of `nfl_plays`' 372, leaving room for filters); choose others under “Columns” or query the
@@ -342,13 +344,6 @@ address visiting the store for the first time keeps both of two items under one 
 own “(2)”, unless its queued change was made on the store's own version. Two addresses (another port,
 `localhost` as against `127.0.0.1`, another browser) writing within the same fraction of a second can
 still drop one of the two changes; tabs of one address cannot.
-
-The percentile card's **Choose statistics** box lists every statistic of the chosen card kind (QB,
-RB, WR, TE or Team) by section, each with a checkbox, plus Show all and Hide all. A hidden statistic
-leaves the card at once; percentiles still rank against the whole pool. The choice is kept per card
-kind in the browser's `localStorage` (`nfl-card-hidden-v1`), so it is not shared across browsers and
-a statistic added later shows by default. In a statistic group other than the main card, the card
-lists only what the player has, and the choice is kept per card kind and group.
 
 The **Leaderboard** tab (`#tab=leaderboard`) ranks every statistic shown on the percentile cards, by
 card kind and season (or **All seasons**, the best single seasons). **All statistics** shows every

@@ -19,16 +19,11 @@
       <h2>Percentile card</h2>
       <div class="pc-controls">
         <label class="field role">Card<select id="pc-role"></select></label>
-        <label class="field role" id="pc-group-field">Statistics<select id="pc-group"></select></label>
         <label class="field grow">Player or team<input type="search" id="pc-player" list="pc-players" placeholder="Type a name" autocomplete="off"></label>
         <label class="field season">Season<select id="pc-season"></select></label>
         <label class="field grow">Side by side with<input type="search" id="pc-other" list="pc-players" autocomplete="off"></label>
       </div>
       <datalist id="pc-players"></datalist>
-      <details class="pc-picker" id="pc-picker" hidden>
-        <summary id="pc-picker-summary">Choose statistics</summary>
-        <div id="pc-picker-body"></div>
-      </details>
       <div class="pp-head" id="pp-head"></div>
       <div class="pc" id="pc-body" data-own-tips></div>
       <div class="status" id="pc-status" role="status">Loading the cards…</div>

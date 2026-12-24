@@ -1,12 +1,4 @@
-/* What only NFL Analysis has: choosing a card's statistics. The rest is in sports-core. */
-.pc-picker { margin: 0 0 12px; }
-.pc-picker summary { cursor: pointer; color: var(--accent); font-size: calc(13px * var(--text-scale)); width: fit-content; }
-.pc-picker summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pc-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(190px * var(--text-scale)), 1fr)); gap: 10px 16px; margin: 10px 0 6px; }
-.pc-picks fieldset { border: 0; border-top: 1px solid var(--rule); margin: 0; padding: 4px 0 0; min-width: 0; }
-.pc-picks legend { font: 600 calc(12.5px * var(--text-scale)) var(--display); padding-right: 6px; color: var(--ink); }
-.pc-picks label { display: block; font-size: calc(12.5px * var(--text-scale)); color: var(--ink-2); padding: 2px 0; cursor: pointer; }
-.pc-pick-actions { display: flex; gap: 14px; }
+/* What only NFL Analysis has: the player page's three-column cards and the card's color key. The rest is in sports-core. */
 .pc.three .pc-row, .pc.three .pc-scale { grid-template-columns: min(calc(128px * var(--text-scale)), 48%) minmax(0, 1fr) calc(40px * var(--text-scale)); gap: 6px; }
 .pc.three .pc-label { font-size: calc(12px * var(--text-scale)); }
 .pc.three .pc-scale { font-size: calc(9px * min(var(--text-scale), 1.1)); letter-spacing: 0; }
