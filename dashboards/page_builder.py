@@ -1,4 +1,4 @@
-"""The page write: the template with the card script and the snapshot's manifest inlined."""
+"""The page write: a template with the snapshot's manifest and the stability page inlined."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pydantic import BaseModel
 
 DASHBOARD_DIRECTORY: Final[Path] = Path(__file__).parent
 DATA_PLACEHOLDER: Final[str] = "__DATA__"
-SCRIPT_PLACEHOLDER: Final[str] = "__NFL_CARD__"
 STABILITY_PLACEHOLDER: Final[str] = "__STABILITY_PAGE__"
 
 
@@ -27,20 +26,16 @@ def stability_json(page: str | None) -> str:
     return "null" if page is None else json.dumps(page).replace("<", "\\u003c")
 
 
-def render_page(
-    template: str, script: str, data: BaseModel, stability_page: str | None = None
-) -> str:
-    """``template`` with ``script``, ``data`` and the stability page (if built) in their places.
+def render_page(template: str, data: BaseModel, stability_page: str | None = None) -> str:
+    """``template`` with ``data`` and the stability page (if built) in their places.
 
     The stability page goes in last, so any placeholder text inside the data is left alone.
 
     Raises:
         ValueError: If a placeholder is not in the template exactly once.
     """
-    for placeholder in (DATA_PLACEHOLDER, SCRIPT_PLACEHOLDER, STABILITY_PLACEHOLDER):
+    for placeholder in (DATA_PLACEHOLDER, STABILITY_PLACEHOLDER):
         if template.count(placeholder) != 1:
             raise ValueError(f"the template must hold {placeholder} exactly once")
-    page = template.replace(SCRIPT_PLACEHOLDER, script).replace(
-        DATA_PLACEHOLDER, embedded_json(data)
-    )
+    page = template.replace(DATA_PLACEHOLDER, embedded_json(data))
     return page.replace(STABILITY_PLACEHOLDER, stability_json(stability_page))

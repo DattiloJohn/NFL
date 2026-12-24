@@ -8,6 +8,9 @@ shared or hosted. Every column
 carries a definition from :mod:`dashboards.nfl_definitions`; the build stops on one without. The
 new files replace the old folder only when every table has succeeded.
 
+The page itself is the one every dashboard shares (``sports_core.dashboard_page``); what only NFL
+Analysis has, such as the player cards, is in ``nfl_analysis_page/``.
+
     python -m dashboards.build_nfl_analysis_dashboard            # export and build
     python -m dashboards.build_nfl_analysis_dashboard --reuse    # rebuild the page only
     python -m dashboards.serve                                   # then open the page
@@ -25,6 +28,7 @@ from typing import Final, Literal
 
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field
+from sports_core.dashboard_page import PageLook, page_template
 
 from dashboards.nfl_definitions import table_definitions
 from dashboards.page_builder import DASHBOARD_DIRECTORY, render_page
@@ -34,10 +38,17 @@ from src.warehouse.database import connect
 
 logger = get_logger(__name__)
 
-TEMPLATE: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_template.html"
+LOOK: Final[PageLook] = PageLook(
+    short_name="nfl-analysis",
+    title="NFL Analysis",
+    theme="parchment",
+    text_size=110,
+    past_first_themes=("system ember", "system ember"),
+)
+OWN_PAGE_FILES: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_page"
+"""What the page has besides the shared one."""
 STABILITY_PAGE: Final[Path] = DASHBOARD_DIRECTORY / "stat_stability_dashboard.html"
 """The stability dashboard's last built page (``build_stat_stability_dashboard``), shown in its tab."""
-CARD_SCRIPT: Final[Path] = DASHBOARD_DIRECTORY / "nfl_card.js"
 PAGE: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_dashboard.html"
 MANIFEST: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_data.json"
 PARQUET_FOLDER: Final[str] = "nfl_analysis_parquet"
@@ -237,6 +248,11 @@ def export_snapshot() -> Manifest:
     )
 
 
+def template() -> str:
+    """The page without its data: the shared one with this dashboard's own files."""
+    return page_template(LOOK, OWN_PAGE_FILES)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build the page from the warehouse, or from the saved manifest with ``--reuse``."""
     parser = argparse.ArgumentParser(description="Build the NFL Analysis dashboard")
@@ -249,13 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     stability = STABILITY_PAGE.read_text(encoding="utf-8") if STABILITY_PAGE.exists() else None
     if stability is None:
         logger.warning("%s is missing: the Stat stability tab is left out", STABILITY_PAGE.name)
-    page = render_page(
-        TEMPLATE.read_text(encoding="utf-8"),
-        CARD_SCRIPT.read_text(encoding="utf-8"),
-        manifest,
-        stability,
-    )
-    PAGE.write_text(page, encoding="utf-8")
+    PAGE.write_text(render_page(template(), manifest, stability), encoding="utf-8")
     logger.info(
         "wrote %s: %d tables, %.0f MB", PAGE.name, len(manifest.tables), manifest.total_bytes / 1e6
     )

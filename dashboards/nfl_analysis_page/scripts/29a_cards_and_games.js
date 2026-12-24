@@ -1,6 +1,6 @@
 // ================================================================ NFL: player card, player page, games and teams
-// Inlined into nfl_analysis_template.html by the builder, so it shares that module's scope ($, esc, token, alpha,
-// tabs, snapshotRows, cached, dataTable, chartHolder, mountChart, dropCharts, axis, chartOptions, tip, placeTip).
+// It uses the functions of the shared page in sports-core ($, esc, token, alpha, tabs, snapshotRows, cached, dataTable,
+// panelHolder, panelChart, dropCharts, axis, chartOptions, tip, placeTip).
 // Every query reads the snapshot through DuckDB. sum() is cast to DOUBLE: DuckDB-WASM returns HUGEINT sums wrong.
 
 const CARD_ROLES = { QB: "Quarterback", RB: "Running back", WR: "Wide receiver", TE: "Tight end" };
@@ -36,7 +36,6 @@ const isNum = v => typeof v === "number" && Number.isFinite(v);
 const fixed = (v, d = 1) => isNum(v) ? v.toFixed(d) : "—";
 const whole = v => isNum(v) ? Math.round(v).toLocaleString() : "—";
 const share = v => isNum(v) ? `${(100 * v).toFixed(1)}%` : "—";
-const signed = (v, d = 2) => isNum(v) ? `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(d)}` : "—";
 const FORMATS = { int: whole, pct: v => isNum(v) ? `${v.toFixed(1)}%` : "—", dec1: v => fixed(v, 1), dec2: v => fixed(v, 2), dec3: v => fixed(v, 3) };
 const formatted = (row) => (FORMATS[row.number_format] || whole)(row.value);
 const notes = (...lines) => `<div class="pp-note">${lines.map(l => `<p>${l}</p>`).join("")}</div>`;
@@ -140,7 +139,7 @@ function followAddress(first = false) {
     view.other = linked.other;
     view.season = linked.season ?? view.season;
     view.panel = linked.panel ?? view.panel;
-    if (!tabs.isCard()) tabs.open("card");
+    if (!tabs.isOpen("card")) tabs.open("card");
   }
   showCard();
 }
@@ -349,7 +348,7 @@ function drawCardBody() {
 const keyWatch = new ResizeObserver(([{ target }]) => requestAnimationFrame(() =>
   target.classList.toggle("stacked", target.lastElementChild.offsetTop > target.firstElementChild.offsetTop)));
 
-const writeAddressIfCard = () => { if (tabs.isCard()) writeAddress(); };
+const writeAddressIfCard = () => { if (tabs.isOpen("card")) writeAddress(); };
 
 /** The bar and numbered dot of one percentile; an unqualified player's bar is faded and has no dot. */
 function percentileTrack(percentile, neutral, qualified) {
@@ -620,7 +619,7 @@ const gameSeries = (player, season, expression) => snapshotRows(`
   SELECT * FROM rolled WHERE season = ${season} ORDER BY week`);
 
 function lineChart(labels, datasets, yTitle) {
-  mountChart({ type: "line", data: { labels, datasets }, options: chartOptions(axis("Week"), axis(yTitle)) }, "pp-canvas");
+  panelChart({ type: "line", data: { labels, datasets }, options: chartOptions(axis("Week"), axis(yTitle)) }, "pp-canvas");
 }
 const series = (label, data, color, extra = {}) => ({ label, data, borderColor: color, backgroundColor: alpha(color, 0.35), pointRadius: 3, borderWidth: 2, spanGaps: false, ...extra });
 
@@ -630,7 +629,7 @@ async function drawTrend(ctx) {
   const [label, expression] = TREND_STATS[view.stat];
   const rows = await gameSeries(ctx.player, ctx.season, expression);
   const controls = `<label class="field">Statistic<select id="pp-stat">${offered.map(([key, [name]]) => `<option value="${key}"${key === view.stat ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
-  const shown = ctx.put(chartHolder(false, `${label} by week for ${ctx.name}`) +
+  const shown = ctx.put(panelHolder(false, `${label} by week for ${ctx.name}`) +
     notes("The line is the average of the four games before each game, earlier seasons included: what was known at kickoff. Playoff games included."), controls);
   if (!shown) return;
   $("pp-stat").addEventListener("change", e => { view.stat = e.target.value; redrawPanel(); });
@@ -753,7 +752,7 @@ async function drawThrowing(ctx) {
     SELECT week, season_type, avg_time_to_throw, aggressiveness, avg_intended_air_yards, completion_percentage_above_expectation AS cpoe, attempts
     FROM bronze.nfl_ngs_passing WHERE player_gsis_id = '${ctx.player}' AND season = ${ctx.season} AND week > 0 ORDER BY week`);
   if (!rows.length) return ctx.put(`<p class="table-meta">Next Gen Stats list only qualifying passers; none of his ${ctx.season} weeks are there.</p>`);
-  const shown = ctx.put(chartHolder(false, `Time to throw by week for ${ctx.name}`) + dataTable(
+  const shown = ctx.put(panelHolder(false, `Time to throw by week for ${ctx.name}`) + dataTable(
     [["Week", true], ["Attempts", true], ["Time to throw (s)", true], ["Intended air yards", true], ["Tight-window %", true], ["CPOE", true]],
     rows.map(r => [r.week, whole(r.attempts), fixed(r.avg_time_to_throw, 2), fixed(r.avg_intended_air_yards), fixed(r.aggressiveness), signed(r.cpoe, 1)])) +
     notes("NFL Next Gen Stats; weeks in which he did not throw enough passes to be listed are missing. Playoff games included."));
@@ -768,7 +767,7 @@ async function drawPressure(ctx) {
     FROM bronze.nfl_pfr_week_pass p JOIN silver.players s ON s.pfr_id = p.pfr_player_id
     WHERE s.player_id = '${ctx.player}' AND p.season = ${ctx.season} ORDER BY p.week`);
   if (!rows.length) return ctx.put(`<p class="table-meta">No pressure figures for ${ctx.season}.</p>`);
-  const shown = ctx.put(chartHolder(false, `Pressure rate by week for ${ctx.name}`) + dataTable(
+  const shown = ctx.put(panelHolder(false, `Pressure rate by week for ${ctx.name}`) + dataTable(
     [["Week", true], ["Opponent"], ["Pressured", true], ["Pressured %", true], ["Sacked", true], ["Hit", true], ["Hurried", true], ["Blitzed", true], ["Bad throw %", true], ["Drops", true]],
     rows.map(r => [r.week, esc(r.opponent), whole(r.times_pressured), share(r.times_pressured_pct), whole(r.times_sacked), whole(r.times_hit),
       whole(r.times_hurried), whole(r.times_blitzed), share(r.passing_bad_throw_pct), whole(r.passing_drops)])) +
@@ -839,7 +838,7 @@ async function drawUsage(ctx) {
     FROM silver.player_game WHERE player_id = '${ctx.player}' AND season = ${ctx.season} ORDER BY week`);
   if (rows.every(r => r.snaps === null && r.targets_pct === null))
     return ctx.put(`<p class="table-meta">Snap counts start in 2013, and target share is not available for 2003–2008.</p>`);
-  const shown = ctx.put(chartHolder(false, `Snap and target share by week for ${ctx.name}`) + dataTable(
+  const shown = ctx.put(panelHolder(false, `Snap and target share by week for ${ctx.name}`) + dataTable(
     [["Week", true], ["Snaps", true], ["Snap %", true], ["Targets", true], ["Target share %", true]],
     rows.map(r => [r.week, whole(r.offense_snaps), fixed(r.snaps, 0), whole(r.targets), fixed(r.targets_pct)])) +
     notes("Snap counts start in 2013. Target share is missing for 2003–2008. Playoff games included."));
@@ -1001,3 +1000,10 @@ async function leagueBySeason(stale) {
     rows.map(r => [r.season, fixed(r.points), signed(r.epa, 3), fixed(r.success), fixed(r.dropbacks)])) +
     notes("Regular season; rates are the plain average over teams. The latest season may be unfinished.");
 }
+
+// ================================================================ the tabs
+if (CARD_TABLES.every(t => TABLES.has(t))) {
+  tabs.register("card", () => { startCard(); return {}; }, { owns: params => params.has("player"), address: () => $("pc-season").value && cardAddress() });
+  tabs.register("leaderboard", () => { startLeaderboard(); return {}; });
+} else for (const id of ["tab-card", "tab-leaderboard", "leaderboard-panel"]) $(id).remove();
+tabs.register("explorer", () => { startGames(); return {}; });

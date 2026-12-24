@@ -85,7 +85,7 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model |
 | `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
 | `src/notebooks/` | `NFLModel.ipynb`: the home-win model |
-| `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
+| `dashboards/` | Snapshot builder, column definitions, local server, and `nfl_analysis_page/`: what only this page has (its settings with the team colors and rule changes, the player cards, the games view and their styles). The rest of the page is the one every dashboard shares, in `~/sports-core` (`sports_core.dashboard_page`, since 2026-12-24); after a change there, raise its version, install it and run this project's tests. The 7:00 AM job then puts it online |
 | `config/` | LaunchAgents: the daily update and the weekly stability refresh |
 | `tests/` | Synthetic fixtures, no network |
 | `data/` | `warehouse.duckdb`, `raw/` and `model_search/` (not in git) |
@@ -358,10 +358,10 @@ are always within their own season. Every player with a value is listed, so
 small samples can lead the rate statistics; those below the card's qualifying minimum carry a † (and no
 number in their percentile dot). **Qualified only** (off by default) leaves them out. A season a source cannot supply says so
 and lists nothing. The card's hidden statistics do not affect the leaderboard. The query is
-`leaderSql` in `dashboards/nfl_card.js`, read from the card tables.
+`leaderSql` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js`, read from the card tables.
 
 Settings → Theme includes Parchment (the default) and Parchment dark, which share one set of layout
-rules (`[data-theme^="parchment"]` in the template) and differ in colors.
+rules (`[data-theme^="parchment"]` in the shared page's `styles/3_theme_details.css`) and differ in colors.
 
 ### Stat stability tab
 

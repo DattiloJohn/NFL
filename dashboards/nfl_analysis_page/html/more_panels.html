@@ -1,0 +1,42 @@
+<section id="leaderboard-panel" role="tabpanel" aria-labelledby="tab-leaderboard" hidden>
+  <div class="card">
+    <h2>Leaderboard</h2>
+    <div class="pc-controls" id="lb-controls">
+      <label class="field role">Card<select id="lb-role"></select></label>
+      <label class="field role" id="lb-group-field">Statistics<select id="lb-group"></select></label>
+      <label class="field grow">Statistic<select id="lb-stat"></select></label>
+      <label class="field season">Season<select id="lb-season"></select></label>
+      <label class="field season">Rows<select id="lb-limit"><option value="0" selected>All</option><option>5</option><option>10</option><option>25</option><option>50</option><option>100</option></select></label>
+      <label class="lb-check" id="lb-qualified-field"><input type="checkbox" id="lb-qualified"> Qualified only</label>
+    </div>
+    <div class="status" id="lb-status" role="status">Loading the leaderboard…</div>
+    <div id="lb-body"></div>
+  </div>
+</section>
+<div id="card-panel" role="tabpanel" aria-labelledby="tab-card" hidden>
+  <div class="stage">
+    <div class="card" id="player-card" hidden>
+      <h2>Percentile card</h2>
+      <div class="pc-controls">
+        <label class="field role">Card<select id="pc-role"></select></label>
+        <label class="field role" id="pc-group-field">Statistics<select id="pc-group"></select></label>
+        <label class="field grow">Player or team<input type="search" id="pc-player" list="pc-players" placeholder="Type a name" autocomplete="off"></label>
+        <label class="field season">Season<select id="pc-season"></select></label>
+        <label class="field grow" id="pc-other-field" hidden>Side by side with<select id="pc-other"></select></label>
+      </div>
+      <datalist id="pc-players"></datalist>
+      <details class="pc-picker" id="pc-picker" hidden>
+        <summary id="pc-picker-summary">Choose statistics</summary>
+        <div id="pc-picker-body"></div>
+      </details>
+      <div class="pp-head" id="pp-head"></div>
+      <div class="pc" id="pc-body" data-own-tips></div>
+      <div class="status" id="pc-status" role="status">Loading the cards…</div>
+      <div class="pp" id="pp" hidden>
+        <div class="pp-bar"><div class="segments pp-tabs" id="pp-tabs" role="group" aria-label="Player page panels"></div><button type="button" class="link" id="pp-link">Copy link to this player</button></div>
+        <div class="pp-controls" id="pp-controls"></div>
+        <div id="pp-body"></div>
+      </div>
+    </div>
+  </div>
+</div>

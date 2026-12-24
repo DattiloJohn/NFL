@@ -13,42 +13,36 @@ import duckdb
 import pytest
 
 from dashboards.build_nfl_analysis_dashboard import (
-    CARD_SCRIPT,
-    TEMPLATE,
     Manifest,
     column_role,
     export_table,
     export_type,
+    template,
 )
 from dashboards.nfl_definitions import column_definition, table_definitions
 from dashboards.page_builder import render_page
 from dashboards.serve import byte_range
 from src.nflverse.fetch import DICTIONARIES
 
+TEMPLATE = template()
 EMPTY = Manifest(
     built="2026-01-01", folder="f", games_through="</script>", total_bytes=0, tables=[]
 )
 
 
-def test_page_embeds_the_script_and_data_safely() -> None:
-    template = "<script>__NFL_CARD__ __DATA__</script><script>__STABILITY_PAGE__</script>"
-    page = render_page(template, "card()", EMPTY, "<html></script><b>stability</b></html>")
-    assert "card()" in page
+def test_page_embeds_the_data_safely() -> None:
+    frame = "<script>__DATA__</script><script>__STABILITY_PAGE__</script>"
+    page = render_page(frame, EMPTY, "<html></script><b>stability</b></html>")
     assert page.count("</script>") == 2  # a stability page cannot close its own element early
-    assert "null" in render_page(template, "card()", EMPTY)  # not built: the page drops the tab
+    assert "null" in render_page(frame, EMPTY)  # not built: the page drops the tab
     with pytest.raises(ValueError, match="exactly once"):
-        render_page("__DATA__", "card()", EMPTY)
+        render_page("__DATA__", EMPTY)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_page_script_parses(tmp_path: Path) -> None:
-    """Catches a name declared twice between the template and the card script."""
-    page = render_page(
-        TEMPLATE.read_text(encoding="utf-8"),
-        CARD_SCRIPT.read_text(encoding="utf-8"),
-        EMPTY,
-        "<html>stability</html>",
-    )
+    """Catches a name declared twice between the shared scripts and this dashboard's own."""
+    page = render_page(TEMPLATE, EMPTY, "<html>stability</html>")
     start = page.index('<script type="module">') + len('<script type="module">')
     module = tmp_path / "page.mjs"
     module.write_text(page[start : page.rindex("</script>")], encoding="utf-8")
@@ -58,9 +52,8 @@ def test_page_script_parses(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_csv_values_cannot_run_as_formulas_and_carry_no_float_noise(tmp_path: Path) -> None:
-    template = TEMPLATE.read_text(encoding="utf-8")
-    start = template.index("function csvValue(")
-    function = template[start : template.index("\n}", start) + 2]
+    start = TEMPLATE.index("function csvValue(")
+    function = TEMPLATE[start : TEMPLATE.index("\n}", start) + 2]
     cases = [
         "=1+1",
         "@cmd",
@@ -97,9 +90,8 @@ def test_csv_values_cannot_run_as_formulas_and_carry_no_float_noise(tmp_path: Pa
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_collinear_predictors_are_reported_and_sound_ones_are_solved(tmp_path: Path) -> None:
-    template = TEMPLATE.read_text(encoding="utf-8")
-    start = template.index("function invertMatrix(")
-    function = template[start : template.index("\n}", start) + 2]
+    start = TEMPLATE.index("function invertMatrix(")
+    function = TEMPLATE[start : TEMPLATE.index("\n}", start) + 2]
     rows = 100_000.0
     # a predictor and its double, then two unrelated ones, as X'X of standardized columns
     collinear = [[rows, rows - 1e-6], [rows - 1e-6, rows]]
@@ -118,9 +110,13 @@ def test_collinear_predictors_are_reported_and_sound_ones_are_solved(tmp_path: P
 
 def template_functions(*names: str) -> str:
     """The source of the named top-level functions of the page's script."""
-    template = TEMPLATE.read_text(encoding="utf-8")
-    starts = [template.index(f"function {name}(") for name in names]
-    return "\n".join(template[start : template.index("\n}", start) + 2] for start in starts)
+    sources = []
+    for name in names:
+        source = TEMPLATE[TEMPLATE.index(f"function {name}(") :]
+        first_line = source[: source.index("\n")]
+        one_line = first_line.endswith("}")
+        sources.append(first_line if one_line else source[: source.index("\n}") + 2])
+    return "\n".join(sources)
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -133,12 +129,11 @@ def run_script(script: str, tmp_path: Path) -> Any:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_two_columns_of_one_name_keep_their_own_values(tmp_path: Path) -> None:
-    template = TEMPLATE.read_text(encoding="utf-8")
-    start = template.index("function duckRole(")
-    run = template.index("async function runStatement(")
+    start = TEMPLATE.index("function duckRole(")
+    run = TEMPLATE.index("async function runStatement(")
     code = (
-        template[start : template.index("/** The result's columns", start)]
-        + template[run : template.index("\n}", run) + 2]
+        TEMPLATE[start : TEMPLATE.index("/** The result's columns", start)]
+        + TEMPLATE[run : TEMPLATE.index("\n}", run) + 2]
     )
     sql = "SELECT 1.5 AS a, 2 AS a, 3 AS a_2, 4 AS \"A\", DATE '2026-01-02' AS day"
     names = ["a", "a_3", "a_2", "A_4", "day"]
@@ -189,7 +184,7 @@ def theme_colors(template: str) -> list[tuple[str, ...]]:
 
 
 def test_links_buttons_and_sql_numbers_are_readable_in_every_theme() -> None:
-    themes = theme_colors(TEMPLATE.read_text(encoding="utf-8"))
+    themes = theme_colors(TEMPLATE)
     assert len(themes) == 21
     for surface, wash, accent, on_accent, *sql in themes:
         assert min(contrast(accent, other) for other in (surface, wash, on_accent)) >= 4.5, accent
@@ -292,6 +287,7 @@ function page(disk = origin()) {
   const navigator = { locks: { request: (name, run) => disk.lock(run) } };
   const $ = () => ({ querySelector: () => null, insertAdjacentHTML() {} });
   const document = { querySelectorAll: () => [] };
+  const SHORT_NAME = "nfl-analysis", SETTINGS = { shared_lists: {} };
   const renderLibrary = () => {}, renderBoardList = () => {}, renderBoard = () => {};
   PAGE_CODE
   const load = () => sync(false);
@@ -311,9 +307,8 @@ const release = () => { server.release(); server.release = null; };
 
 def store_scenario(body: str, tmp_path: Path) -> Any:
     """Runs ``body`` against the page's store code; it returns what it saw as ``seen``."""
-    template = TEMPLATE.read_text(encoding="utf-8")
-    start = template.index("const SAVED_KEY")
-    code = template[start : template.index('document.addEventListener("visibilitychange"', start)]
+    start = TEMPLATE.index("const SAVED_KEY")
+    code = TEMPLATE[start : TEMPLATE.index('document.addEventListener("visibilitychange"', start)]
     code += template_functions("writeStored")
     script = (
         STORE_HARNESS.replace("PAGE_CODE", code) + body + "\nconsole.log(JSON.stringify(seen));"
@@ -652,7 +647,7 @@ console.log(JSON.stringify([missingColumns(spec("table")), missingColumns(spec("
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_an_open_tab_is_told_once_that_the_data_was_rebuilt(tmp_path: Path) -> None:
     script = (
-        "const DATA = { built: 'monday' }, added = [], seen = []; let served;\n"
+        "const DATA = { built: 'monday' }, SETTINGS = { data_file: 'x.json' }, added = [], seen = []; let served;\n"
         "const fetch = async () => { if (!served) throw new Error('offline');\n"
         "  return { ok: true, json: async () => served }; };\n"
         "const $ = () => added[0];\n"
@@ -674,6 +669,7 @@ def test_the_refresh_time_reads_as_eastern_time(tmp_path: Path) -> None:
     script = (
         template_functions("refreshedText")
         + """
+const ZONE = "America/New_York";
 const times = ["2026-12-16T13:35:00-05:00", "2027-07-04T11:00:00+00:00"];
 console.log(JSON.stringify(times.map(t => refreshedText(t).replace(/\\s/g, " "))));
 """
@@ -682,9 +678,8 @@ console.log(JSON.stringify(times.map(t => refreshedText(t).replace(/\\s/g, " "))
 
 
 def test_saved_lists_are_only_written_through_the_queue() -> None:
-    template = TEMPLATE.read_text(encoding="utf-8")
     # a write anywhere else would reach this browser and never the shared store
-    assert re.findall(r"(?:writeJson|setItem)\((?:SAVED|CHARTS)_KEY.*", template) == []
+    assert re.findall(r"(?:writeJson|setItem)\((?:SAVED|CHARTS)_KEY.*", TEMPLATE) == []
 
 
 def test_definitions_prefer_the_project_then_the_source_dictionary(tmp_path: Path) -> None:

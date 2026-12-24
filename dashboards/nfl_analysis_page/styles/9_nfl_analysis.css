@@ -1,0 +1,19 @@
+/* What only NFL Analysis has: choosing a card's statistics, and two teams side by side. The rest is in sports-core. */
+.pc-picker { margin: 0 0 12px; }
+.pc-picker summary { cursor: pointer; color: var(--accent); font-size: calc(13px * var(--text-scale)); width: fit-content; }
+.pc-picker summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pc-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(190px * var(--text-scale)), 1fr)); gap: 10px 16px; margin: 10px 0 6px; }
+.pc-picks fieldset { border: 0; border-top: 1px solid var(--rule); margin: 0; padding: 4px 0 0; min-width: 0; }
+.pc-picks legend { font: 600 calc(12.5px * var(--text-scale)) var(--display); padding-right: 6px; color: var(--ink); }
+.pc-picks label { display: block; font-size: calc(12.5px * var(--text-scale)); color: var(--ink-2); padding: 2px 0; cursor: pointer; }
+.pc-pick-actions { display: flex; gap: 14px; }
+.pc.three .pc-row, .pc.three .pc-scale, .pc.versus .pc-row, .pc.versus .pc-scale { grid-template-columns: min(calc(128px * var(--text-scale)), 48%) minmax(0, 1fr) calc(40px * var(--text-scale)); gap: 6px; }
+.pc.three .pc-label, .pc.versus .pc-label { font-size: calc(12px * var(--text-scale)); }
+.pc.three .pc-scale, .pc.versus .pc-scale { font-size: calc(9px * min(var(--text-scale), 1.1)); letter-spacing: 0; }
+.pc.three .pc-scale .marks span, .pc.versus .pc-scale .marks span { gap: 2px; }
+.pc-title { font: 600 calc(15px * var(--text-scale)) var(--display); overflow-wrap: anywhere; }
+/* Two teams stay side by side down to narrower widths than one card's two columns. */
+.pc.versus .pc-columns { grid-template-columns: repeat(auto-fit, minmax(min(calc(300px * var(--text-scale)), 100%), 1fr)); gap: 12px 24px; }
+.pc-columns.stacked > div:last-child > .pc-scale { display: none; }   /* Where a three-column track is shorter than the words above it (about 130px), they reach past both ends equally. */
+.pc.three .pc-scale .marks, .pc.versus .pc-scale .marks { margin-inline: min(0px, calc((100% - 130px) / 2)); }
+.pc-controls .field.role { flex: 0 0 calc(150px * var(--text-scale)); }

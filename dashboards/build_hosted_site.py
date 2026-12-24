@@ -98,12 +98,7 @@ def without_pff_stats(data: dict[str, Any]) -> dict[str, Any]:
 
 def hosted_page(manifest: local.Manifest, stability_page: str) -> str:
     """The dashboard page for ``manifest`` with ``stability_page`` in its tab."""
-    return render_page(
-        local.TEMPLATE.read_text(encoding="utf-8"),
-        local.CARD_SCRIPT.read_text(encoding="utf-8"),
-        manifest,
-        stability_page,
-    )
+    return render_page(local.template(), manifest, stability_page)
 
 
 def pff_left(directory: Path) -> list[str]:

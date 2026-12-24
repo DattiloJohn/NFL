@@ -12,7 +12,7 @@ from typing import Any
 import duckdb
 import pytest
 
-from dashboards.build_nfl_analysis_dashboard import CARD_SCRIPT
+from dashboards.build_nfl_analysis_dashboard import template
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -56,7 +56,7 @@ def cards() -> Iterator[duckdb.DuckDBPyConnection]:
 
 def page_sql(function: str, tmp_path: Path, choice: dict[str, Any]) -> str:
     """The SQL one of the page script's query builders returns for a choice."""
-    source = CARD_SCRIPT.read_text(encoding="utf-8")
+    source = template()
     start = source.index(f"function {function}(")
     body = source[start : source.index("\n}", start) + 2]
     script = tmp_path / "query.mjs"
@@ -157,7 +157,7 @@ def test_all_seasons_and_teams(cards: duckdb.DuckDBPyConnection, tmp_path: Path)
 
 
 def test_side_by_side_teams_list_the_same_statistics_in_card_order(tmp_path: Path) -> None:
-    source = CARD_SCRIPT.read_text(encoding="utf-8")
+    source = template()
     start = source.index("function alignedRows(")
     body = source[start : source.index("\n}", start) + 2]
     mine = [{"stat": "yards", "sort_order": 1, "value": 10.0, "percentile": 40}]
