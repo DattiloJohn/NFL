@@ -21,6 +21,7 @@ from sports_core.model_lists import ModelSpec
 from sports_core.run_models import SearchJob
 
 from src.modeling import model_search, win_model
+from src.modeling.calibration_metrics import SEED
 from src.modeling.trials import FIRST_TRAINING_SEASON
 from src.modeling.wide_search import OUTPUT
 from src.warehouse.database import connect
@@ -83,3 +84,5 @@ class WinSearch(SearchJob[Games, model_search.SearchResult]):
 
 SEARCHES: Final[dict[str, SearchJob[Any, Any]]] = {"win": WinSearch()}
 """Every search ``sports_core.run_models`` can run here, by name."""
+CHOICES: Final[dict[str, object]] = {"seed": SEED, "time-ordered folds": model_search.FOLDS}
+"""Settings the search uses. A test checks these and every model against ``agreed_models.json``."""
