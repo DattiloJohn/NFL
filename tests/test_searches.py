@@ -8,8 +8,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from sports_core.run_models import list_tried
 
-from src.modeling import model_search, searches, win_model
+from src.modeling import calibration_metrics, model_search, searches, win_model
 
 
 def test_learns_from_the_choice_seasons_and_tests_on_the_later_ones(
@@ -49,3 +50,12 @@ def test_the_search_sees_only_the_choice_seasons(monkeypatch: pytest.MonkeyPatch
     models = job.models()
     job.search(games, models)
     assert seen[0] is early and seen[1] is games.y_train and seen[2] is models
+
+
+def test_the_models_settings_and_seed_are_the_agreed_ones() -> None:
+    # Changed on purpose, or a library now names its settings differently? Copy the new values.
+    tried = {name: list_tried(job.models())[:16] for name, job in searches.SEARCHES.items()}
+    assert tried == {
+        "win": "81442d3ee724b923",
+    }
+    assert calibration_metrics.SEED == 42 and model_search.FOLDS == 5
