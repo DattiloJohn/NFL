@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from dashboards.build_nfl_analysis_dashboard import (
+    OWN_PAGE_FILES,
     Manifest,
     column_role,
     export_table,
@@ -675,6 +676,27 @@ console.log(JSON.stringify(times.map(t => refreshedText(t).replace(/\\s/g, " "))
 """
     )
     assert run_script(script, tmp_path) == ["12/16/2026 1:35 PM EST", "07/04/2027 7:00 AM EDT"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_ask_ai_box_is_hidden_only_on_a_site_without_it(tmp_path: Path) -> None:
+    own_file = (OWN_PAGE_FILES / "scripts" / "25a_no_ask_ai_online.js").read_text(encoding="utf-8")
+    cloud = re.search(r"^const CLOUD = .*$", TEMPLATE, re.MULTILINE)
+    assert cloud is not None
+    assert cloud.start() < TEMPLATE.index(own_file)  # in the page, after the value it reads
+    script = f"""
+async function boxHidden(hostname, status) {{
+  const box = {{ hidden: false }}, $ = id => id === "ask" ? box : null, location = {{ hostname }};
+  const fetch = async () => {{ if (!status) throw new Error("offline"); return {{ status }}; }};
+  {cloud[0]}
+  {own_file}
+  await new Promise(done => setTimeout(done));
+  return box.hidden;
+}}
+const cases = [["site.example", 404], ["site.example", 200], ["site.example", 0], ["localhost", 404]];
+console.log(JSON.stringify(await Promise.all(cases.map(c => boxHidden(...c)))));
+"""
+    assert run_script(script, tmp_path) == [True, False, False, False]
 
 
 def test_saved_lists_are_only_written_through_the_queue() -> None:
