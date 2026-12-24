@@ -776,3 +776,35 @@ def test_byte_range() -> None:
     assert byte_range("bytes=0-1,5-6", 100) is None
     with pytest.raises(ValueError):
         byte_range("bytes=200-", 100)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_player_to_compare_with_is_found_by_whole_name_then_by_part_of_it(tmp_path: Path) -> None:
+    script = f"""{template_functions("playerNamed")}
+const status = {{ textContent: "" }}, $ = () => status, kindName = () => "quarterback";
+const view = {{ role: "QB", season: 2024, players: [
+  {{ player_id: "1", player_name: "Josh Allens", label: "Josh Allens · NYJ" }},
+  {{ player_id: "2", player_name: "Josh Allen", label: "Josh Allen · BUF" }}] }};
+const ids = ["josh allen", " JOSH ALLENS · nyj ", "allen", "", "nobody"].map(t => playerNamed(t)?.player_id ?? null);
+console.log(JSON.stringify([ids, status.textContent]));"""
+    assert run_script(script, tmp_path) == [
+        ["2", "1", "1", None, None],
+        "No quarterback by that name in 2024.",
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_two_cards_line_up_and_the_address_names_both(tmp_path: Path) -> None:
+    script = f"""{template_functions("alignedRows", "cardAddress")}
+const row = (stat, sort_order, value) => ({{ stat, sort_order, value, percentile: 50 }});
+const sides = alignedRows([row("yards", 2, 10)], [row("yards", 2, 20), row("games", 1, 3)]);
+const defaultGroup = () => "main";
+const view = {{ role: "QB", season: 2024, player: "a", panel: "grid", group: "main", other: "b" }};
+const both = cardAddress(); view.other = null;
+const shown = sides.map(rows => rows.map(r => [r.stat, r.value, r.percentile]));
+console.log(JSON.stringify([shown, both, cardAddress()]));"""
+    assert run_script(script, tmp_path) == [
+        [[["games", None, None], ["yards", 10, 50]], [["games", 3, 50], ["yards", 20, 50]]],
+        "#player=a&role=QB&season=2024&panel=grid&vs=b",
+        "#player=a&role=QB&season=2024&panel=grid",
+    ]

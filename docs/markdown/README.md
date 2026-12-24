@@ -321,9 +321,10 @@ day covered and when the snapshot was exported (Eastern time). Public data gives
 three directions for a pass, so the maps are grids, not field charts. Offensive linemen have no
 cards, and defenders, kickers and punters no player page.
 
-A team card can be read **side by side with** another team of the same season (`&vs=<team>` in the
-address): one column per team, rows lined up statistic by statistic, both ranked against the season's
-teams. A statistic only one team has shows as not held for the other; **Choose statistics** hides it
+Any card can be read **side by side with** another player of the same kind, or another team, of the
+same season: type part of a name in the box (`&vs=<id>` in the address; an empty box ends the
+comparison). There is one column for each, rows lined up statistic by statistic, with the same values and
+percentiles as on their own cards. A statistic only one of them has shows as not held for the other; **Choose statistics** hides it
 from both.
 
 The Explorer holds at most 40 million values at once, so **Rows** on a long table shows the columns
