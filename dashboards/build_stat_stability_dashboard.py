@@ -1,7 +1,8 @@
 """Compute the stat-stability results and build ``stat_stability_dashboard.html``.
 
-Reads the warehouse through ``src.analysis.stat_stability``, embeds the results in
-``stat_stability_template.html`` and writes one self-contained page, which the main dashboard
+Reads the warehouse through ``src.analysis.stat_stability`` and puts the results in the page every
+dashboard shares (``sports_core.dashboard_page.stability_page``) with this sport's settings
+(``stat_stability_settings.js``). The result is one self-contained page, which the main dashboard
 shows in its "Stat stability" tab (``build_nfl_analysis_dashboard`` embeds the last built page).
 Every stat's reliability curve and predictive power are computed, so a full run takes a few
 minutes; ``--reuse`` rebuilds the page from the last results without the warehouse.
@@ -26,15 +27,17 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from sports_core.dashboard_page import stability_page
 
 from src.analysis import stat_stability as stability
 from src.warehouse.database import connect
 
 DASHBOARD_DIRECTORY: Final = Path(__file__).resolve().parent
-TEMPLATE: Final = DASHBOARD_DIRECTORY / "stat_stability_template.html"
+SETTINGS: Final = DASHBOARD_DIRECTORY / "stat_stability_settings.js"
 PAGE: Final = DASHBOARD_DIRECTORY / "stat_stability_dashboard.html"
 DATA_FILE: Final = DASHBOARD_DIRECTORY / "stat_stability_data.json"
-DATA_PLACEHOLDER: Final = "__DATA__"
+PFF_NOTE: Final = "PFF statistics start in 2006."
+"""Shown only with PFF statistics in the data, so the public page never names them."""
 DECIMALS: Final = 4
 """Decimals every correlation and reliability on the page is rounded to."""
 CORRELATION_FIELDS: Final[tuple[str, ...]] = ("r", "ci_low", "ci_high", "players")
@@ -238,12 +241,10 @@ def compute() -> Data:
 
 
 def page_html(data: Data) -> str:
-    """The template with ``data`` in place of ``__DATA__``."""
-    template = TEMPLATE.read_text(encoding="utf-8")
-    if template.count(DATA_PLACEHOLDER) != 1:
-        raise ValueError(f"the template must hold {DATA_PLACEHOLDER} exactly once")
-    shown = {**data, "refreshed": refreshed_label(str(data["built"]))}
-    return template.replace(DATA_PLACEHOLDER, json.dumps(shown, separators=(",", ":")))
+    """The finished page, showing ``data``."""
+    notes = [PFF_NOTE] if any(stat.startswith("pff_") for stat in data["stats"]) else []
+    shown = {**data, "refreshed": refreshed_label(str(data["built"])), "notes": notes}
+    return stability_page("NFL Stat Stability", SETTINGS.read_text(encoding="utf-8"), shown)
 
 
 def write_page(data: Data) -> None:

@@ -121,8 +121,8 @@ def pff_left(directory: Path) -> list[str]:
                     if counted.fetchone() != (0,):
                         found.append(f"{name}: card rows of PFF statistics")
     stability_page = (directory / stability.PAGE.name).read_text(encoding="utf-8")
-    if PFF_PREFIX in stability_page:
-        found.append("the Stat stability page names a PFF statistic")
+    if "pff" in stability_page.lower():
+        found.append("the Stat stability page names PFF")
     page = (directory / local.PAGE.name).read_text(encoding="utf-8")
     if page != hosted_page(manifest, stability_page):
         found.append("the page was not made from this manifest and template: rebuild")

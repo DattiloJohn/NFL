@@ -55,27 +55,22 @@ def cards() -> Iterator[duckdb.DuckDBPyConnection]:
         yield connection
 
 
-def page_sql(function: str, tmp_path: Path, choice: dict[str, Any]) -> str:
-    """The SQL one of the page script's query builders returns for a choice."""
-    source = template()
-    start = source.index(f"function {function}(")
-    body = source[start : source.index("\n}", start) + 2]
-    script = tmp_path / "query.mjs"
-    script.write_text(
-        f"{position_kind_helpers()}const positionSource = () => undefined;\n{body}\n"
-        f"process.stdout.write({function}({json.dumps(choice)}));", encoding="utf-8"
-    )
-    return subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout
-
-
 def leader_rows(
-    connection: duckdb.DuckDBPyConnection, tmp_path: Path, **choice: Any
-) -> list[tuple[Any, ...]]:
-    """``(stat, id, place, level)`` of the rows the page's query returns for one choice, in order."""
-    options = {"role": "QB", "main": True, "season": 2024, "stat": "", "qualified": True, "limit": 5, **choice}
-    sql = page_sql("leaderSql", tmp_path, options)
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path, stat: str, **choice: Any
+) -> list[tuple[str, int]]:
+    """``(id, place)`` of the players the page's query ranks by ``stat``, in order."""
+    options = {
+        "kind": "QB", "main": True, "season": 2024, "stats": [stat], "sort": stat,
+        "qualified": True, "limit": 5, **choice,
+    }  # fmt: skip
+    # the page's own check for a main card is replaced: the small cards of these tests decide
+    script = f"""{position_kind_helpers()}{template_functions("cardCells", "rankedCellsSql")}
+const choice = {json.dumps(options)};
+const positionSource = () => undefined, hasMainCard = () => choice.main, hasStatCards = () => !choice.main;
+console.log(JSON.stringify(rankedCellsSql({{ ...choice, cells: cardCells(choice) }})));"""
+    sql = run_script(script, tmp_path)
     return connection.execute(
-        f"SELECT stat, id, place, level FROM ({sql}) ORDER BY stat, line"
+        f"SELECT id, place FROM ({sql}) WHERE stat = ? ORDER BY line", [stat]
     ).fetchall()
 
 
@@ -99,35 +94,35 @@ def add_stat_cards(connection: duckdb.DuckDBPyConnection) -> None:
     )
 
 
-def test_the_long_tables_rank_every_set_together(
-    cards: duckdb.DuckDBPyConnection, tmp_path: Path
-) -> None:
+def test_the_long_tables_rank_every_set(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
     add_stat_cards(cards)
-    rows = leader_rows(cards, tmp_path, role="DL", main=False)
-    assert [row[:3] for row in rows] == [
-        ("missed", "a", 1),
-        ("missed", "b", 2),
-        ("pff_d__grade", "a", 1),
-        ("sacks", "b", 1),
-        ("sacks", "a", 2),
-    ]
+    ranked = {
+        stat: leader_rows(cards, tmp_path, stat, kind="DL", main=False)
+        for stat in ("sacks", "missed", "pff_d__grade")
+    }
+    assert ranked == {
+        "sacks": [("b", 1), ("a", 2)],
+        "missed": [("a", 1), ("b", 2)],
+        "pff_d__grade": [("a", 1)],
+    }
 
 
-def test_the_leaderboard_lists_every_set_without_a_menu(tmp_path: Path) -> None:
-    assert "lb-group" not in template()
+def test_the_groups_follow_the_card_and_the_other_sets_come_under_their_own_name(
+    tmp_path: Path,
+) -> None:
     script = f"""{position_kind_helpers()}async {template_functions("leaderStats")}
 const positionSource = () => undefined, hasStatCards = () => true, hasMainCard = role => role === "QB";
 const cardCatalogue = async () => [{{ role: "QB", stat: "epa", section: "Passing" }}];
 const statCatalogue = async () => [{{ role: "K", stat: "fg_pct", section: "Rates", stat_group: "box" }},
   {{ role: "QB", stat: "sacks", section: "Passing", stat_group: "box" }},
   {{ role: "QB", stat: "grade", section: "Passing", stat_group: "pff_summary", group_label: "PFF summary" }}];
-const read = async role => (await leaderStats(role)).map(s => [s.stat, s.section, Boolean(s.main)]);
+const read = async role => (await leaderStats(role)).map(s => [s.stat, s.section, Boolean(s.more)]);
 console.log(JSON.stringify([await read("QB"), await read("K")]));"""
     assert run_script(script, tmp_path) == [
         [
-            ["epa", "Passing", True],
+            ["epa", "Passing", False],
             ["sacks", "Passing", False],
-            ["grade", "PFF summary · Passing", False],
+            ["grade", "PFF summary · Passing", True],
         ],
         [["fg_pct", "Rates", False]],
     ]
@@ -146,44 +141,40 @@ def test_the_unqualified_follow_the_qualified_in_the_kicking_rates(
         "stat, value, 50 AS percentile FROM (VALUES ('once', false, 100.0), ('best', true, 100.0), "
         "('next', true, 90.0)) t(player, qualified, value), (VALUES ('fg_pct'), ('fg_made')) s(stat)"
     )
-    rows = leader_rows(cards, tmp_path, role="K", main=False, qualified=False)
-    assert [row[1:] for row in rows if row[0] == "fg_pct"] == [
-        ("best", 1, 1),
-        ("next", 2, 1),
-        ("once", 3, 1),
-    ]
-    assert [row[1:3] for row in rows if row[0] == "fg_made"] == [("best", 1), ("once", 1), ("next", 3)]
+    choice: dict[str, Any] = {"kind": "K", "main": False, "qualified": False}
+    assert leader_rows(cards, tmp_path, "fg_pct", **choice) == [("best", 1), ("next", 2), ("once", 3)]
+    assert leader_rows(cards, tmp_path, "fg_made", **choice) == [("best", 1), ("once", 1), ("next", 3)]
 
 
 def test_the_best_value_comes_first_whichever_way_is_better(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
-    rows = leader_rows(cards, tmp_path)
-    assert [row[1:3] for row in rows if row[0] == "interception_rate"] == [
-        ("b", 1),
-        ("c", 2),
-        ("a", 3),
-    ]
-    assert [row[1:] for row in rows if row[0] == "yards"] == [("b", 1, 2), ("c", 1, 2), ("a", 3, 1)]
+    assert leader_rows(cards, tmp_path, "interception_rate") == [("b", 1), ("c", 2), ("a", 3)]
+    assert leader_rows(cards, tmp_path, "yards") == [("b", 1), ("c", 1), ("a", 3)]
     # a neutral statistic reads highest first, and a missing value is left out rather than ranked
-    assert [row[1] for row in rows if row[0] == "shotgun_rate"] == ["b", "a"]
+    assert leader_rows(cards, tmp_path, "shotgun_rate") == [("b", 1), ("a", 2)]
+
+
+def test_turned_around_the_worst_comes_first_and_keeps_its_place(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    assert leader_rows(cards, tmp_path, "yards", worst=True) == [("a", 3), ("b", 1), ("c", 1)]
 
 
 def test_unqualified_players_join_only_when_asked_and_the_limit_holds(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
-    rows = leader_rows(cards, tmp_path, stat="yards", qualified=False, limit=2)
-    assert [row[1:3] for row in rows] == [("backup", 1), ("b", 2)]
-
-
-def test_no_limit_lists_every_row(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
-    rows = leader_rows(cards, tmp_path, stat="yards", qualified=False, limit=0)
-    assert [row[1] for row in rows] == ["backup", "b", "c", "a"]
+    rows = leader_rows(cards, tmp_path, "yards", qualified=False, limit=2)
+    assert rows == [("backup", 1), ("b", 2)]
 
 
 def test_all_seasons_and_teams(cards: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
-    assert len(leader_rows(cards, tmp_path, season=0, stat="yards")) == 3
-    assert [row[1] for row in leader_rows(cards, tmp_path, role="TEAM")] == ["BUF", "KC"]
+    cards.execute(
+        "INSERT INTO gold.player_season_card VALUES (2023, 'a', 'A', 'KC', 'QB', 17, true, 'yards', 500, 99)"
+    )
+    assert leader_rows(cards, tmp_path, "yards", season=0)[0] == ("a", 1)
+    assert leader_rows(cards, tmp_path, "yards")[0] == ("b", 1)
+    assert leader_rows(cards, tmp_path, "points", kind="TEAM") == [("BUF", 1), ("KC", 2)]
 
 
 def test_side_by_side_teams_list_the_same_statistics_in_card_order(tmp_path: Path) -> None:

@@ -407,19 +407,18 @@ own “(2)”, unless its queued change was made on the store's own version. Two
 `localhost` as against `127.0.0.1`, another browser) writing within the same fraction of a second can
 still drop one of the two changes; tabs of one address cannot.
 
-The **Leaderboard** tab (`#tab=leaderboard`) ranks every statistic shown on the percentile cards, by
-card kind and season (or **All seasons**, the best single seasons). **All statistics** shows every
-statistic in its own scrolling list, grouped as on the card (with **All seasons**, the first 100 of
-each; of the statistics beyond the main card, which can be hundreds, the first 10, and those without a value
-that season are left out); choosing one (or clicking its title) gives the full table with a percentile bar, and a name opens
-that card. **Rows** is All by default and can be cut to 5, 10, 25, 50 or 100. Ranking is by value, not by percentile: a lower-is-better
-statistic starts at its smallest value, a neutral one at its largest, and ties share a rank. Percentiles
-are always within their own season. Every player with a value is listed, so
-small samples can lead the rate statistics; those below the card's qualifying minimum carry a † (and no
-number in their percentile dot). In the kickers' and punters' Rates they follow the qualified, so one kick
-made does not lead. **Qualified only** (off by default) leaves them out. A season a source cannot supply says so
-and lists nothing. The card's hidden statistics do not affect the leaderboard. The query is
-`leaderSql` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js`, read from the card tables.
+The **Leaderboard** tab (`#tab=leaderboard`) is one table: a row per player (or team), a column per
+statistic of the chosen group, each value tinted by its percentile (red better than most, blue worse,
+its own color where neither is good); the column it is sorted by also shows the percentile. The groups are the card's sections; the other sets, such as PFF's on the
+local page, are in the **More groups** menu, and a group nobody has a value in that season is left
+out. Click a column (or choose it under **Sort by**) to rank by it, and again to turn it around; a name opens
+the card. **All seasons** ranks the best single seasons. Ranking is by value, not by percentile: a lower-is-better
+statistic starts at its smallest value, a neutral one at its largest, and ties share a place. Percentiles
+are always within their own season. **Qualified only** is on by default; without it, those below the card's
+minimum join, pale and with a †, so small samples can lead the rate statistics (in the kickers' and punters'
+Rates they follow the qualified, so one kick made does not lead). The card's hidden statistics do not
+affect the leaderboard. The table is shared (`28b_leaderboard.js` in sports-core's page);
+`cardCells` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js` reads the card tables for it.
 
 Settings → Theme includes Parchment (the default) and Parchment dark, which share one set of layout
 rules (`[data-theme^="parchment"]` in the shared page's `styles/3_theme_details.css`) and differ in colors.
@@ -482,7 +481,17 @@ Reference, PFF's `bronze.pff_week_*`). For those:
   card's totals, so games missed count; a season with games still to play is left out of "next
   season" for these statistics.
 
-The tab's three views:
+The page sets **two stats side by side**: the sample at which each becomes half signal, a sentence saying
+which settles sooner and which says more about next season (it names a winner only when the two 95%
+ranges do not overlap), their reliability curves (up to five more stats can be added) and the same
+comparison row by row. **Predict next season's** chooses what the next-season results are measured
+against: the same stat, or any other. **Every stat** lists them all, by what they predict or by when
+they can be trusted. **Show stats counted in** narrows the menus and that table and leaves the two
+chosen stats alone; **More choices** holds the way of measuring and the sample size shown. The page
+is shared (`page/stability` in sports-core); `dashboards/stat_stability_settings.js` holds what is
+football's: units, sections, the two stats shown first and the notes.
+
+The numbers behind it:
 
 - **Reliability by sample size**: Cronbach's alpha and Spearman-Brown split-half reliability of a
   player's first *n* events, over the player-seasons with at least *n* events; the page shows where
@@ -492,8 +501,7 @@ The tab's three views:
 - **First K games, next 8 games**: Pearson *r* (Fisher-z 95% interval) between a stat over a
   player's first K = 1, 2, 3, 4, 6, 8 games and the same stat over his next 8; only player-seasons
   with K + 8 games count, so a window and its horizon never share a game.
-- **A season, the next season**: the same stat, and the entity's outcome (QB EPA per dropback; RB, WR
-  and TE PPR points per game; team point difference) one season later, for player-seasons with a
+- **A season, the next season**: every stat against every stat of the same position one season later, for player-seasons with a
   full season of the stat's own unit in each (300 dropbacks, 280 attempts, 100 carries, 60 targets, 40
   receptions, 10 games, 800 plays). Each next-season correlation is shown twice: pooled over all
   seasons, and with league trends removed (`season_correlations`: both sides measured against the

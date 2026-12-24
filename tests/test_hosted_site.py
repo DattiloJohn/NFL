@@ -11,6 +11,7 @@ import duckdb
 import pytest
 
 from dashboards import build_hosted_site as site
+from dashboards import build_stat_stability_dashboard as stability
 from dashboards import publish_hosted as hosted
 from dashboards.build_nfl_analysis_dashboard import ColumnEntry, Manifest, TableEntry, export_type
 
@@ -92,6 +93,12 @@ def test_stat_stability_loses_pff_statistics_from_every_section() -> None:
         "curves": {"wr": {"epa": [1]}},
         "season_pairs": {"wr": {"stats": ["epa"], "r": [[0.9]]}},
     }
+
+
+def test_only_the_local_stability_page_names_pff() -> None:
+    data: dict[str, Any] = {"built": "2026-12-24T12:00:00-05:00", "stats": {"pff_yprr": {}}}
+    assert stability.PFF_NOTE in stability.page_html(data)
+    assert "pff" not in stability.page_html({**data, "stats": {}}).lower()
 
 
 def test_an_upload_is_refused_while_the_folder_holds_pff(monkeypatch: pytest.MonkeyPatch) -> None:
