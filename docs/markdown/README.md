@@ -76,7 +76,7 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 
 | Path | Contents |
 |---|---|
-| `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names |
+| `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names. The general parts come from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23); after a change there, `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core` |
 | `src/nflverse/` | Downloads and bronze load |
 | `src/pff/` | PFF: API client, API download and load, CSV load |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
