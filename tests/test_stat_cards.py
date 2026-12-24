@@ -327,3 +327,34 @@ def test_defenders_have_a_public_position_from_2024(connection: duckdb.DuckDBPyC
     ]
     # his latest position says nothing sure of an earlier season
     assert {row[1:] for row in connection.execute(query, [2004]).fetchall()} == {(None, None)}
+
+
+def test_kickers_and_punters_open_with_their_rates(connection: duckdb.DuckDBPyConnection) -> None:
+    for column in ("fg_made_40_49", "fg_missed_40_49", "pt_yards", "pt_net_yards"):
+        connection.execute(f"ALTER TABLE bronze.nfl_player_week_stats ADD COLUMN {column} DOUBLE")
+    connection.execute("ALTER TABLE bronze.nfl_player_week_stats ADD COLUMN fg_blocked_list VARCHAR")
+    for week in (1, 2):
+        add_week(connection, 2024, week, "boot", "K", "SPEC", fg_made=2, fg_att=4,
+                 fg_made_40_49=2, fg_missed_40_49=1)  # fmt: skip
+        add_week(connection, 2024, week, "leg", "P", "SPEC", pt_att=week, pt_yards=45 * week,
+                 pt_net_yards=30 * week + 3)  # fmt: skip
+    # one of the two blocked kicks was from the 40s
+    connection.execute(
+        "UPDATE bronze.nfl_player_week_stats SET fg_blocked_list = '44;52' "
+        "WHERE player_id = 'boot' AND week = 1"
+    )
+
+    build_stat_cards(connection, QUALIFYING_MINIMUMS, FRANCHISES)
+
+    def value(stat: str) -> object:
+        return card(connection, stat)[0][3]
+
+    assert value("fg_pct") == 50.0
+    assert value("fg_pct_40_49") == pytest.approx(100 * 4 / 7)
+    assert value("pt_yards_per_punt") == 45.0
+    assert value("pt_net_yards_per_punt") == 32.0  # of the season's sums, not the weeks' average
+    first = connection.execute(
+        "SELECT role, arg_min(section, sort_order), count(*) FILTER (WHERE stat = 'fg_pct') "
+        "FROM gold.stat_catalogue WHERE role IN ('K', 'P') GROUP BY role ORDER BY role"
+    ).fetchall()
+    assert first == [("K", "Rates", 1), ("P", "Rates", 0)]

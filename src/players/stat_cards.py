@@ -451,6 +451,65 @@ def _box_statistics(columns: Iterable[str], roles: tuple[str, ...]) -> list[Stat
     return rows
 
 
+def _share(part: str, whole: str) -> SqlText:
+    return f"100.0 * sum({part}) / nullif(sum({whole}), 0)"
+
+
+def _field_goal_share(nearest: int, farthest: int, *bands: str) -> SqlText:
+    """Field goal % from a distance. The missed columns leave blocked kicks out, so they are added."""
+    made = " + ".join(f"fg_made_{band}" for band in bands)
+    missed = " + ".join(f"fg_missed_{band}" for band in bands)
+    blocked = (
+        "coalesce(len(list_filter(string_split(fg_blocked_list, ';'), "
+        f"kick -> TRY_CAST(kick AS INTEGER) BETWEEN {nearest} AND {farthest})), 0)"
+    )
+    return _share(made, f"{made} + {missed} + {blocked}")
+
+
+RATES: Final[str] = "Rates"
+"""Section of the kickers' and punters' rates, which open their card and leaderboard."""
+# name -> (role, label, sql over the weekly box score); a blocked kick counts as an attempt
+_KICK_RATES: Final[Mapping[str, tuple[str, str, SqlText]]] = {
+    "fg_pct": ("K", "Field goal %", _share("fg_made", "fg_att")),
+    "fg_pct_0_29": ("K", "Field goal %, under 30 yards", _field_goal_share(0, 29, "0_19", "20_29")),
+    "fg_pct_30_39": ("K", "Field goal %, 30–39 yards", _field_goal_share(30, 39, "30_39")),
+    "fg_pct_40_49": ("K", "Field goal %, 40–49 yards", _field_goal_share(40, 49, "40_49")),
+    "fg_pct_50_": ("K", "Field goal %, 50+ yards", _field_goal_share(50, 99, "50_59", "60_")),
+    "pat_pct": ("K", "Extra point %", _share("pat_made", "pat_att")),
+    "pt_yards_per_punt": ("P", "Yards per punt", "sum(pt_yards) / nullif(sum(pt_att), 0)"),
+    "pt_net_yards_per_punt": (
+        "P", "Net yards per punt", "sum(pt_net_yards) / nullif(sum(pt_att), 0)",
+    ),
+    "pt_inside_20_pct": ("P", "Punts inside the 20 %", _share("pt_inside_20", "pt_att")),
+    "pt_touchback_pct": ("P", "Touchback %", _share("pt_touchback", "pt_att")),
+    "pt_fair_caught_pct": ("P", "Fair catch %", _share("pt_fair_caught", "pt_att")),
+    "pt_returned_pct": ("P", "Punts returned %", _share("pt_returned", "pt_att")),
+    "pt_yards_per_return": (
+        "P", "Yards per return allowed", "sum(pt_return_yards) / nullif(sum(pt_returned), 0)",
+    ),
+    "pt_blocked_pct": ("P", "Punts blocked %", _share("pt_blocked", "pt_att")),
+}  # fmt: skip
+
+
+def _load_kick_rates(connection: duckdb.DuckDBPyConnection) -> list[Statistic]:
+    """Load the season rates of kickers and punters and return their catalogue rows."""
+    table = "bronze.nfl_player_week_stats"
+    held = {row[0] for row in connection.execute(f"DESCRIBE {table}").fetchall()}
+    rates = {
+        name: rate
+        for name, rate in _KICK_RATES.items()
+        if set(re.findall(r"\b(?:fg|pat|pt)_\w+", rate[2])) <= held
+    }
+    selected = ", ".join(f"{sql} AS {name}" for name, (_, _, sql) in rates.items())
+    _load(
+        connection, "P", "box",
+        f"SELECT season, player_id AS key, {selected} FROM ({corrected_player_stats_sql()}) AS stats "
+        "WHERE season_type = 'REG' AND player_id IS NOT NULL GROUP BY ALL",
+        _same(rates),
+    )  # fmt: skip
+    return [_box_statistic(name, role, RATES, label) for name, (role, label, _) in rates.items()]
+
+
 def _box_sql(
     connection: duckdb.DuckDBPyConnection, table: str, source: str, key: str
 ) -> tuple[SqlText, list[str]]:
@@ -584,8 +643,9 @@ def _load_box(connection: duckdb.DuckDBPyConnection) -> list[Statistic]:
         wide, columns = _box_sql(
             connection, "bronze.nfl_player_week_stats", corrected_player_stats_sql(), "player_id"
         )
+        columns = [column for column in columns if column not in _KICK_RATES]
         _load(connection, "P", "box", wide, _same(columns))
-        rows += _box_statistics(columns, PLAYERS)
+        rows += _load_kick_rates(connection) + _box_statistics(columns, PLAYERS)
     if _has(connection, "bronze.nfl_team_week_stats"):
         source = (
             f"SELECT * REPLACE ({franchise_sql('team')} AS team) FROM bronze.nfl_team_week_stats"

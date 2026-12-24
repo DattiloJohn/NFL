@@ -400,12 +400,14 @@ function leaderSql({ role, group = "main", season, stat, qualified, limit }) {
   const where = [team ? null : roleFilter(role, "c."), main ? null : `c.stat_group = '${group}'`,
     season ? `c.season = ${season}` : null, stat ? `c.stat = '${stat}'` : null,
     !team && qualified ? "c.qualified" : null, "c.value IS NOT NULL"].filter(Boolean).join(" AND ");
-  const order = "CASE WHEN s.direction = 'lower' THEN c.value ELSE -c.value END";
+  // kickers' and punters' rates: one kick made is 100%, so those below the minimum follow the qualified
+  const below = team || main ? "" : ", s.section = 'Rates' AND NOT c.qualified";
+  const order = `${below ? `${below.slice(2)}, ` : ""}CASE WHEN s.direction = 'lower' THEN c.value ELSE -c.value END`;
   return `SELECT * FROM (
       SELECT c.stat, c.season, c.team, c.value, c.percentile, ${who},
              rank() OVER (PARTITION BY c.stat ORDER BY ${order}) AS place,
              row_number() OVER (PARTITION BY c.stat ORDER BY ${order}, c.season DESC, ${team ? "c.team" : "c.player_name, c.player_id"}) AS line,
-             count(*) OVER (PARTITION BY c.stat, c.value) AS level
+             count(*) OVER (PARTITION BY c.stat, c.value${below}) AS level
       FROM ${main ? `gold.${team ? "team" : "player"}_season_card` : team ? "gold.team_stat_card" : playerCardTable(role)} c
       JOIN ${main ? "gold.card_statistics" : "gold.stat_catalogue"} s ON s.role = '${baseRole(role)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where}) ranked

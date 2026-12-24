@@ -306,6 +306,11 @@ about 14 s to the gold build.
   names the PFF position, and a season change or a link follows the player to his card. 542 of 14,936 qualified
   defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
   Whole-season, so never a model feature for a game of that season.
+* **Kicking and punting rates.** The K and P box rows open with a **Rates** section: field goal % (all,
+  under 30, 30–39, 40–49 and 50+ yards) and extra point %; yards, net yards and % inside the 20, touchback,
+  fair caught, returned and blocked per punt, and yards per return. They are recomputed from the regular
+  season's weekly sums (1999 on). A blocked kick or punt is an attempt; nflverse's misses by distance
+  leave blocked field goals out, so those are added from `fg_blocked_list`. A distance can rest on a few kicks.
 * **Public positions.** `detail_position` and `detail_percentile` are the same five groups without PFF,
   for the public site's cards and leaderboard (which name them without "PFF"). The position is Next Gen
   Stats' in `bronze.nfl_players`, or the listed one where that is empty or a special teams spot, or
@@ -411,7 +416,8 @@ that card. **Rows** is All by default and can be cut to 5, 10, 25, 50 or 100. Ra
 statistic starts at its smallest value, a neutral one at its largest, and ties share a rank. Percentiles
 are always within their own season. Every player with a value is listed, so
 small samples can lead the rate statistics; those below the card's qualifying minimum carry a † (and no
-number in their percentile dot). **Qualified only** (off by default) leaves them out. A season a source cannot supply says so
+number in their percentile dot). In the kickers' and punters' Rates they follow the qualified, so one kick
+made does not lead. **Qualified only** (off by default) leaves them out. A season a source cannot supply says so
 and lists nothing. The card's hidden statistics do not affect the leaderboard. The query is
 `leaderSql` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js`, read from the card tables.
 

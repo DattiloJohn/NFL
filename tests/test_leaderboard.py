@@ -115,6 +115,28 @@ def test_long_table_groups_rank_their_own_statistics(
     ]
 
 
+def test_the_unqualified_follow_the_qualified_in_the_kicking_rates(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    cards.execute(
+        "CREATE TABLE gold.stat_catalogue AS SELECT 'K' AS role, 'box' AS stat_group, * FROM (VALUES "
+        "('fg_pct', 'Rates', 'higher'), ('fg_made', 'Field goals', 'higher')) t(stat, section, direction)"
+    )
+    cards.execute(
+        "CREATE TABLE gold.player_stat_card AS SELECT 2024 AS season, player AS player_id, "
+        "player AS player_name, 'KC' AS team, 'K' AS role, 17 AS games, qualified, 'box' AS stat_group, "
+        "stat, value, 50 AS percentile FROM (VALUES ('once', false, 100.0), ('best', true, 100.0), "
+        "('next', true, 90.0)) t(player, qualified, value), (VALUES ('fg_pct'), ('fg_made')) s(stat)"
+    )
+    rows = leader_rows(cards, tmp_path, role="K", group="box", qualified=False)
+    assert [row[1:] for row in rows if row[0] == "fg_pct"] == [
+        ("best", 1, 1),
+        ("next", 2, 1),
+        ("once", 3, 1),
+    ]
+    assert [row[1:3] for row in rows if row[0] == "fg_made"] == [("best", 1), ("once", 1), ("next", 3)]
+
+
 def test_the_best_value_comes_first_whichever_way_is_better(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
