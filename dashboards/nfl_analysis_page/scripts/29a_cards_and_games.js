@@ -65,7 +65,7 @@ const PFF_PICKS = {
 
 /** The card's rows with the chosen PFF statistics moved up, after the main card's own and before the long tables'. */
 function picksFirst(role, rows) {
-  const names = PFF_PICKS[role] ?? {}, order = Object.keys(names);
+  const names = PFF_PICKS[baseRole(role)] ?? {}, order = Object.keys(names);
   return rows.map(r => Object.hasOwn(names, r.stat) ? { ...r, label: names[r.stat], section: "PFF", sort_order: 900 + order.indexOf(r.stat) } : r)
     .sort((a, b) => a.sort_order - b.sort_order);
 }
