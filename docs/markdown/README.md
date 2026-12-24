@@ -82,8 +82,8 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names) |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game |
-| `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`: inputs under test, not in the model |
-| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `model_search.py`: the notebook's family comparison; `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
+| `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model |
+| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
 | `src/notebooks/` | `NFLModel.ipynb`: the home-win model |
 | `dashboards/` | Snapshot builder, column definitions, page template, card script, local server |
 | `config/` | LaunchAgents: the daily update and the weekly stability refresh |
@@ -484,6 +484,9 @@ python3 -m src.modeling.win_model --tune-elo   # Elo grid on 2001-2015
 python3 -m src.modeling.wide_search --search   # the wide search on 2006-2015 (some minutes)
 python3 -m src.modeling.wide_search --confirm  # its finalist against the previous model
 python3 -m src.modeling.input_test --screen    # candidate new inputs (below), about 2 minutes
+python3 -m src.modeling.input_test --screen --round grades   # the second round, which needs the PFF tables
+python3 -m src.modeling.model_test --score     # models of a different kind (below), about 6 minutes
+python3 -m src.modeling.model_test --confirm   # its finalist on 2016-2025, about 3 minutes
 ```
 
 **Inputs** are built in memory from `silver` each run (read-only, about a second), so there is no
@@ -572,6 +575,49 @@ The closing line does react to these inputs (`input_test --market-gap`, 2009-201
 minus the blend's correlate -0.11 with newly missing starters and -0.13 with opponent-adjusted
 defence. The same inputs correlate only -0.02 with the blend's errors, too little to fit from the
 results of about 1,800 games.
+
+**Second round, also not adopted** (`src/features/grade_inputs.py`, 2008-2015). PFF grades are
+centred on the position's mean that week; a player's rating is the snap-weighted mean of his
+earlier games (half-life 24), shrunk towards a below-average newcomer. Settings were fixed
+beforehand and not tuned.
+
+| Set | Definition |
+|---|---|
+| Quarterback grade | The starter's rating from passing grades |
+| Lineup grade | Mean rating of the non-quarterbacks starting on the depth chart; offence and defence |
+| Team grade | Snap-weighted grade of the team's earlier games (half-life 12); offence and defence |
+| Quarterback and lineup | The first two together |
+| Play quality (no PFF data) | Earlier special-teams EPA; EPA per play without lost fumbles, both sides |
+| Regressed form (no PFF data) | EPA and margin form with last season's games at half weight, shrunk by four average games |
+
+A set had to gain more, with the blend and with LDA, than any shuffled copy of **any** set. None
+did, and none improved both models even slightly, so 2016-2025 was not opened. PFF grades are
+revised after publication, so the stored ones may differ from those known before kickoff. A
+quarterback or lineup player without a PFF id (many before 2011) is matched by unique name.
+
+Both rounds read `silver.team_game`, which holds played games: for upcoming ones the injury and
+lineup inputs are NULL, and would need that work before use.
+
+**Models of a different kind, not adopted** (`src/modeling/rating_models.py`, `input_models.py`,
+`model_test.py`). Each was added to the blend as a fourth, equal member. No setting was chosen on
+the seasons scored. To qualify, a model had to beat the blend and the blend with `all C=0.01`
+added, and improve at least 7 of the 10 seasons 2006-2015. Changes in Brier (negative is better):
+
+| Model | Alone | Added to the blend (0.21481) | Seasons better |
+|---|---|---|---|
+| Team and quarterback strengths followed through time (Kalman filter on margin) | 0.21560 | -0.00055 | 10 |
+| Offence, defence and quarterback strengths (Kalman filter on EPA per play) | 0.21957 | -0.00035 | 6 |
+| Team strengths only (Kalman filter on margin) | 0.21699 | -0.00023 | 8 |
+| Gaussian process | 0.21531 | +0.00003 | 4 |
+| Bayesian ridge | 0.21519 | +0.00004 | 4 |
+| Margin with heavy-tailed errors | 0.21519 | +0.00005 | 4 |
+| Ordinal margin | 0.21533 | +0.00006 | 4 |
+| Neural net bag | 0.21561 | +0.00012 | 4 |
+
+The best qualifier, team and quarterback, was then tested once on 2016-2025: no change
+(+0.0000002, 95% interval -0.00054 to +0.00053, better in 4 of 10 seasons; alone 0.22011 against
+the blend's 0.21718). The adoption rule was not met. The other qualifier was not tried there:
+testing down the list until one passes would defeat the rule.
 
 Leave `bronze.nfl_weekly_rosters` status `RES` out of any such input before 2016: 16-29% of those
 players recorded statistics the same week, so it was written after the game.

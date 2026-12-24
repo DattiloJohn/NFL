@@ -6,7 +6,14 @@ import numpy as np
 import pandas as pd
 
 from src.features.extra_inputs import adjusted_form, newly_out
-from src.modeling.input_test import finalist_columns, shuffled, summarize, with_columns
+from src.modeling.input_test import (
+    INJURIES,
+    ROUNDS,
+    finalist_columns,
+    shuffled,
+    summarize,
+    with_columns,
+)
 from src.modeling.win_model import TUNED_BLEND
 
 
@@ -131,6 +138,6 @@ def test_only_a_set_that_beats_every_shuffle_with_both_models_is_chosen() -> Non
                 rows.append((group, name, model, shuffle, 0.21, 0.22, value))
     columns = ["group", "inputs", "model", "shuffle", "brier", "without", "gain"]
     summary = summarize(pd.DataFrame(rows, columns=columns))
-    assert finalist_columns(summary) == (
+    assert finalist_columns(summary, ROUNDS[INJURIES]) == (
         "starters_out_diff", "adj_off_epa_diff", "adj_def_epa_diff",
     )  # fmt: skip

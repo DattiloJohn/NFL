@@ -41,7 +41,7 @@ ADJUSTED_SETS: Final[dict[str, tuple[str, ...]]] = {
 # receivers in one formation and gives only the first of them depth_rank 1.
 CHARTS_SQL: Final[str] = """
 WITH weekly AS (
-    SELECT g.game_id, d.team, d.player_id
+    SELECT g.game_id, d.team, d.player_id, lower(d.formation) AS unit
     FROM silver.depth_charts d
     JOIN silver.team_game g USING (season, week, team)
     WHERE d.formation IN ('Offense', 'Defense') AND d.depth_rank = 1 AND d.slot <> 'QB'
@@ -58,14 +58,16 @@ latest AS (
       ON g.season = s.season AND g.team = s.team AND g.kickoff > s.eastern
 ),
 dated AS (
-    SELECT l.game_id, d.team, d.player_id
+    SELECT l.game_id, d.team, d.player_id,
+           CASE WHEN d.formation LIKE 'Base%' THEN 'defense' ELSE 'offense' END AS unit
     FROM latest l
     JOIN silver.depth_charts d USING (season, team, snapshot_at)
     WHERE d.formation <> 'Special Teams' AND d.slot <> 'QB'
       AND (d.depth_rank = 1 OR (d.slot = 'WR' AND d.depth_rank <= 3))
 )
-SELECT DISTINCT * FROM (SELECT * FROM weekly UNION ALL SELECT * FROM dated)
-WHERE player_id IS NOT NULL
+SELECT game_id, team, player_id, min(unit) AS unit
+FROM (SELECT * FROM weekly UNION ALL SELECT * FROM dated)
+WHERE player_id IS NOT NULL GROUP BY ALL
 """
 
 REPORTS_SQL: Final[str] = """
