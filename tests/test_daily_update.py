@@ -5,6 +5,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from src.nflverse.sources import SOURCES
 from src.warehouse import daily_update
 from src.warehouse.warehouse_meta import ensure_meta_tables, freshness_report
 
@@ -13,6 +14,8 @@ def test_steps_run_in_the_readme_order() -> None:
     assert [step.name for step in daily_update.STEPS] == [
         "download",
         "bronze",
+        "college download",
+        "college bronze",
         "silver",
         "PFF",
         "gold",
@@ -23,6 +26,20 @@ def test_steps_run_in_the_readme_order() -> None:
         "publish",
     ]
     assert daily_update.STEPS[-1].arguments == ("--upload", "--checked")
+
+
+def test_only_the_optional_steps_need_the_college_files() -> None:
+    steps = {step.name: step for step in daily_update.STEPS}
+    assert [name for name, step in steps.items() if step.optional] == [
+        "college download",
+        "college bronze",
+        "PFF",
+    ]
+    for required, college in (("download", "college download"), ("bronze", "college bronze")):
+        nfl_tables, college_tables = steps[required].arguments[1:], steps[college].arguments[1:]
+        assert all(table.startswith("cfb_") for table in college_tables)
+        assert sorted(nfl_tables + college_tables) == sorted(source.table for source in SOURCES)
+        assert not set(nfl_tables) & set(college_tables)
 
 
 @pytest.mark.parametrize(

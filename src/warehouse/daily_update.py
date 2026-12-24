@@ -1,8 +1,9 @@
 """The README §1 update as one call: download changed files, rebuild warehouse and dashboard, publish.
 
 Each step is an existing module's ``main(argv)``. The first failure stops the run, so the tables
-and the dashboard after it stay as they were, and raises a macOS notification. The PFF step is
-optional: it refreshes the newest season from PFF's API, and its failure is reported without
+and the dashboard after it stay as they were, and raises a macOS notification. The college and PFF
+steps are optional. Without a college download the college tables are made from the files already
+held. The PFF step refreshes the newest season from PFF's API, and its failure is reported without
 stopping the rest. It runs after silver (which gives it the games played) and before gold, which
 reads PFF's tables. The last two steps make the PFF-free copy of the dashboard and upload it to the
 hosted site (README §13). Scheduled by ``config/com.nfl.daily-update.plist``.
@@ -23,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from dashboards import build_hosted_site, build_nfl_analysis_dashboard, publish_hosted
 from src.core.config import get_logger
 from src.nflverse import fetch, load_bronze
+from src.nflverse.sources import SOURCES, SPORTSDATAVERSE
 from src.pff import api_load
 from src.warehouse import warehouse
 
@@ -41,9 +43,28 @@ class Step(BaseModel):
     """Whether the later steps still run when it fails."""
 
 
+NFL_TABLES: Final[tuple[str, ...]] = tuple(
+    source.table for source in SOURCES if source.repository != SPORTSDATAVERSE
+)
+COLLEGE_TABLES: Final[tuple[str, ...]] = tuple(
+    source.table for source in SOURCES if source.repository == SPORTSDATAVERSE
+)
+
 STEPS: Final[tuple[Step, ...]] = (
-    Step(name="download", main=fetch.main),
-    Step(name="bronze", main=load_bronze.main),
+    Step(name="download", main=fetch.main, arguments=("--tables", *NFL_TABLES)),
+    Step(name="bronze", main=load_bronze.main, arguments=("--tables", *NFL_TABLES)),
+    Step(
+        name="college download",
+        main=fetch.main,
+        arguments=("--tables", *COLLEGE_TABLES),
+        optional=True,
+    ),
+    Step(
+        name="college bronze",
+        main=load_bronze.main,
+        arguments=("--tables", *COLLEGE_TABLES),
+        optional=True,
+    ),
     Step(name="silver", main=warehouse.main, arguments=("--layers", "silver")),
     Step(name="PFF", main=api_load.main, arguments=("--current",), optional=True),
     Step(name="gold", main=warehouse.main, arguments=("--layers", "gold")),
