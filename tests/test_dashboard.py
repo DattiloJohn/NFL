@@ -132,6 +132,101 @@ def run_script(script: str, tmp_path: Path) -> Any:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_two_columns_of_one_name_keep_their_own_values(tmp_path: Path) -> None:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    start = template.index("function duckRole(")
+    run = template.index("async function runStatement(")
+    code = (
+        template[start : template.index("/** The result's columns", start)]
+        + template[run : template.index("\n}", run) + 2]
+    )
+    sql = "SELECT 1.5 AS a, 2 AS a, 3 AS a_2, 4 AS \"A\", DATE '2026-01-02' AS day"
+    names = ["a", "a_3", "a_2", "A_4", "day"]
+    with duckdb.connect() as connection:
+        types = connection.execute(f"DESCRIBE {sql}").fetchall()
+        described = json.dumps([{"column_name": n, "column_type": k} for n, k, *_ in types])
+        script = f"""{code}
+const q = name => `"${{name.replace(/"/g, '""')}}"`, keptRows = () => 10, sent = [];
+const reader = {{ open() {{}}, schema: {{}}, async *[Symbol.asyncIterator]() {{}} }};
+const described = {{ toArray: () => {described} }};
+const conn = {{ query: async () => described, send: async sql => {{ sent.push(sql); return reader; }} }};
+const {{ chartSql }} = await runStatement(conn, {{ check() {{}} }}, {json.dumps(sql)});
+console.log(JSON.stringify([sent[0], chartSql]));"""
+        for text in run_script(script, tmp_path):  # what the table shows, then what a chart reads
+            found = connection.execute(text)
+            assert [column[0] for column in found.description] == names
+            assert (found.fetchone() or ())[:4] == (1.5, 2, 3, 4)
+
+
+def contrast(one: str, other: str) -> float:
+    """How well two colors can be told apart (WCAG): 1 is not at all, and text needs 4.5."""
+
+    def brightness(color: str) -> float:
+        digits = color[1:] if len(color) == 7 else "".join(2 * digit for digit in color[1:])
+        parts = [int(digits[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        linear = [p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    low, high = sorted((brightness(one), brightness(other)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def theme_colors(template: str) -> list[tuple[str, ...]]:
+    """Every theme's surface, wash, link color, text on it, and the number and red text colors."""
+    rows = re.findall(r'^    "[a-z-]+": \[("[^"]+", "(?:light|dark)", .*)\],$', template, re.M)
+    numbers, texts = (
+        dict(zip(("light", "dark"), re.findall(rf'"--{name}": "(#\w+)"', template), strict=True))
+        for name in ("sql-number", "red-text")
+    )
+    themes = []
+    for row in rows:
+        name, mode, surface, wash, *_, accent, on_accent, _ = re.findall(r'"([^"]+)"', row)
+        number = "#4f3fb8" if name == "Parchment" else numbers[mode]
+        themes.append((surface, wash, accent, on_accent, number, texts[mode]))
+    names = ("surface", "wash", "accent", "on-accent", "sql-number", "red-text")
+    plain = [re.findall(rf"^ +(?:.*; )?--{name}: (#\w+);", template, re.M)[:3] for name in names]
+    return themes + list(zip(*plain, strict=True))
+
+
+def test_links_buttons_and_sql_numbers_are_readable_in_every_theme() -> None:
+    themes = theme_colors(TEMPLATE.read_text(encoding="utf-8"))
+    assert len(themes) == 21
+    for surface, wash, accent, on_accent, *sql in themes:
+        assert min(contrast(accent, other) for other in (surface, wash, on_accent)) >= 4.5, accent
+        assert min(contrast(color, wash) for color in sql) >= 4.5, (sql, wash)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_long_ids_stay_exact_and_notes_count_the_rows_left_out(tmp_path: Path) -> None:
+    names = ("duckRole", "resultColumns", "splitNote", "groupKeys", "noteRows", "counted")
+    script = (
+        "\n".join(template_functions(name) for name in names)
+        + """
+const MAX_GROUPS = 8, state = { fields: { group: ["team"] } }, splitLabel = () => "team";
+const compareKeys = (a, b) => String(a).localeCompare(String(b));
+const normalise = value => (typeof value === "bigint" ? Number(value) : value);
+const isZoned = () => false;
+const schema = { fields: [{ name: "id" }, { name: "small" }] };
+const batch = { getChildAt: i => [[9007199254740993n, null], [5n, 6n]][i] };
+const columns = resultColumns(schema, [batch], [["id", "BIGINT"], ["small", "BIGINT"]]);
+const groups = groupKeys(["A", null, "B"], [0, 1, 2]);
+console.log(JSON.stringify([
+  columns.map(c => [c.role, c.values]), splitNote(groups), splitNote(groups, "put in “Other”"),
+  noteRows(1), noteRows(2000), duckRole("INTEGER[]"),
+]));
+"""
+    )
+    assert run_script(script, tmp_path) == [
+        [["category", ["9007199254740993", None]], ["numeric", [5, 6]]],
+        " · 1 row with no team left out",
+        " · 1 row with no team put in “Other”",
+        "n = 1 row",
+        "n = 2,000 rows",
+        "category",
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_cached_columns_stay_within_the_budget(tmp_path: Path) -> None:
     script = (
         template_functions("keepRecent")
