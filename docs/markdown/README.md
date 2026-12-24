@@ -27,7 +27,8 @@ python3 -m jupyterlab src/notebooks/NFLModel.ipynb         # the home-win model 
 commands above (not `serve`, the CSV load or the stability build), with `--check` and `--validate`
 before the dashboard export. The order is download, bronze, college download and bronze, silver,
 PFF (`api_load --current`), gold, check, validate, dashboard, then the hosted copy and its upload
-(§13): PFF needs today's games and gold reads today's PFF tables. The whole run takes about 10
+(§13): PFF needs today's games and gold reads today's PFF tables. Silver is built again with gold, to
+match new players to their PFF ids. The whole run takes about 10
 minutes, nearly all of it the PFF step. If a college or PFF step fails you get a notification and the
 rest still runs with the college files or PFF tables already held.
 
@@ -154,7 +155,9 @@ differ for many passers because PFF's values have since changed.
 The grain of every silver and gold table is declared in `DERIVED_GRAINS`
 (`src/warehouse/warehouse.py`) and checked by `--validate`. Player ids from other sources
 (`pfr_id`, `pff_id`, `espn_id`, `sleeper_id`) are columns of `silver.players`; PFF's `player_id`
-equals `pff_id` (99.6% of PFF rows find a player).
+equals `pff_id`. Where nflverse has no `pff_id` yet (many rookies), it is found in PFF's weekly reports
+by name, team and season, only if one player fits one PFF id; the same rule gives the known id for all
+8,923 players it can be tested on (2026-12-24).
 
 ## 5. Silver rules
 
@@ -203,8 +206,8 @@ equals `pff_id` (99.6% of PFF rows find a player).
   `team_games_uneven` those whose passing and receiving yards are over 30 apart, so lines are missing
   or repeated (worst: UL Monroe 2021, UCF 2019 and 2020, North Texas 2015, UTEP 2012). A game ESPN
   lists under two ids (12 since 2008) counts once. A game absent from ESPN's schedule goes unnoticed.
-* PFF grades need `silver.players.pff_id`, which nflverse leaves empty for some players (many 2022,
-  2023 and 2026 entrants), so those show ESPN's totals alone.
+* PFF grades need `silver.players.pff_id`, which stays empty for players who are not in PFF's NFL
+  reports under the same name (§4), so those show ESPN's totals alone.
 
 ## 6. Gold
 
@@ -297,8 +300,10 @@ about 14 s to the gold build.
 
 * **PFF positions.** Defender rows of `gold.player_stat_card` also hold `pff_position` (ED, DI, LB,
   CB, S: the season's value in `bronze.pff_week_defense_summary`, 2006 on) and `pff_percentile`, ranked
-  within it. The local card and leaderboard offer them as **PFF edge rushers**, interior linemen,
-  off-ball linebackers, cornerbacks and safeties, beside DL, LB and DB. 542 of 14,936 qualified
+  within it. On the local card and leaderboard **PFF edge rushers**, interior linemen, off-ball
+  linebackers, cornerbacks and safeties take the place of DL, LB and DB, which keep only the defenders
+  without a PFF position (all before 2006), still ranked against their whole group. The card's header
+  names the PFF position, and a season change or a link follows the player to his card. 542 of 14,936 qualified
   defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
   Whole-season, so never a model feature for a game of that season.
   A link to one of these cards opens the player's own position on the public site.

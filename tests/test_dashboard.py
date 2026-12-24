@@ -124,9 +124,8 @@ def pff_kind_helpers() -> str:
     """The page's PFF position kinds and the helpers its card queries read them with."""
     start = TEMPLATE.index("const PFF_KINDS")
     lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
-    wanted = ("const baseRole", "const roleFilter", "const playerCardTable")
     kinds = lines[: lines.index("const hasPffPositions")]
-    return kinds + "".join(f"{line}\n" for line in lines.splitlines() if line.startswith(wanted))
+    return kinds + lines[lines.index("const baseRole") :]
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -822,7 +821,7 @@ console.log(JSON.stringify([shown, both, cardAddress()]));"""
 def test_a_card_holds_every_statistic_the_main_ones_first(tmp_path: Path) -> None:
     """The page's own query, run by DuckDB: no menu picks a set, and another player's rows stay out."""
     script = f"""{pff_kind_helpers()}{template_functions("cardSql")}
-const hasMainCard = role => role === "QB", hasStatCards = () => true;
+const hasMainCard = role => role === "QB", hasStatCards = () => true, hasPffPositions = () => true;
 console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
     quarterback, kicker, edge = run_script(script, tmp_path)
     assert "pff_position = 'ED'" in edge and "s.role = 'DL'" in edge
@@ -912,7 +911,7 @@ console.log(JSON.stringify([pairs.map(pair => ageToday(...pair)), ageToday("1996
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_a_pff_position_link_opens_the_players_own_position_online(tmp_path: Path) -> None:
+def test_a_defenders_card_follows_his_position_of_the_season(tmp_path: Path) -> None:
     script = f"""{pff_kind_helpers()}async {template_functions("availableRole")}
 let pffPositions = false, cards = true, rows = [{{ role: "LB" }}];
 const hasPffPositions = () => pffPositions, hasStatCards = () => cards, hasMainCard = role => role === "WR";
@@ -922,10 +921,23 @@ const online = [await open("PED"), await open("WR"), await open("K")];
 rows = [];
 const unknown = await open("PCB");
 pffPositions = true;
-const local = await open("PED");
+const local = [await open("PED"), await open("DL")];
+rows = [{{ role: "LB", pff_position: "ED" }}];
+local.push(await open("LB"), await open("PCB"), await open("K"), roleFilter("LB", "c."), roleFilter("K"));
+rows = [{{ role: "DB", pff_position: null }}];
+local.push(await open("PCB"));
+rows = [{{ role: "LB", pff_position: "ED" }}];
+local.push(await availableRole({{ role: "PED", player: "a", season: 2005 }}));
 pffPositions = cards = false;
-console.log(JSON.stringify([online, unknown, local, await open("PCB"), await open("WR")]));"""
-    assert run_script(script, tmp_path) == [["LB", "WR", "K"], "DB", "PED", "QB", "WR"]
+console.log(JSON.stringify([online, unknown, local, await open("PCB"), await open("WR"), roleFilter("LB")]));"""
+    online, unknown, local, *without = run_script(script, tmp_path)
+    assert (online, unknown) == (["LB", "WR", "K"], "DB")
+    assert local[:2] == ["PED", "DL"]  # nothing is known of the player: the kind asked for
+    assert local[2:5] == ["PED", "PED", "K"]  # PFF's position of the season decides for a defender
+    assert local[5:7] == ["c.role = 'LB' AND c.pff_position IS NULL", "role = 'K'"]
+    assert local[7] == "DB"  # a defender PFF has no position for keeps his own
+    assert local[8] == "DL"  # PFF has no positions that early
+    assert without == ["QB", "WR", "role = 'LB'"]
 
 
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:

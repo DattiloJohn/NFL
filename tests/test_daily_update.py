@@ -26,6 +26,8 @@ def test_steps_run_in_the_readme_order() -> None:
         "publish",
     ]
     assert daily_update.STEPS[-1].arguments == ("--upload", "--checked")
+    # PFF's tables name the new players whose ids silver looks for
+    assert daily_update.STEPS[6].arguments == ("--layers", "silver", "gold")
 
 
 def test_only_the_optional_steps_need_the_college_files() -> None:

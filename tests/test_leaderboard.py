@@ -62,7 +62,8 @@ def page_sql(function: str, tmp_path: Path, choice: dict[str, Any]) -> str:
     body = source[start : source.index("\n}", start) + 2]
     script = tmp_path / "query.mjs"
     script.write_text(
-        f"{pff_kind_helpers()}{body}\nprocess.stdout.write({function}({json.dumps(choice)}));", encoding="utf-8"
+        f"{pff_kind_helpers()}const hasPffPositions = () => false;\n{body}\n"
+        f"process.stdout.write({function}({json.dumps(choice)}));", encoding="utf-8"
     )
     return subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout
 

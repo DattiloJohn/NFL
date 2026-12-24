@@ -9,11 +9,13 @@ import pytest
 
 from src.warehouse.corrections import STAT_CORRECTIONS, corrected_player_stats_sql
 from src.warehouse.silver import (
+    PFF_WEEKLY_TABLES,
     PLAYER_STAT_COLUMNS,
     TEAM_CHECKED_COLUMNS,
     TEAM_GAMES_WITHOUT_PLAYERS_SQL,
     games_select,
     player_game_select,
+    players_select,
     team_player_differences_sql,
 )
 
@@ -289,3 +291,56 @@ def test_unavailable_statistics_are_null_never_zero(
     assert rows.passing_air_yards.loc[[2002, 2005]].isna().all()  # no air yards before 2006
     assert rows.loc[2008, "passing_air_yards"] == 1
     assert rows.receptions.tolist() == [1, 1, 1, 1]
+
+
+def test_a_missing_pff_id_is_found_by_name_team_and_season_if_only_one_fits(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    connection.execute("CREATE SCHEMA IF NOT EXISTS bronze")
+    connection.execute(
+        "CREATE OR REPLACE TABLE bronze.nfl_rosters AS SELECT * FROM (VALUES "
+        "(2026, 'KC', 'rookie', 'Mansoor Delane', 'Mansoor', 'Delane', NULL), "
+        "(2026, 'ARI', 'nick', 'Joshua Palmer', 'Josh', 'Palmer', NULL), "
+        "(2026, 'KC', 'twin1', 'Mike Same', 'Mike', 'Same', NULL), "
+        "(2026, 'KC', 'twin2', 'Mike Same', 'Mike', 'Same', NULL), "
+        "(2026, 'NE', 'mover', 'Al Other', 'Al', 'Other', NULL), "
+        "(2026, 'KC', 'late', 'Bo Taken', 'Bo', 'Taken', NULL), "
+        "(2025, 'NE', 'owner', 'Robert Taken', 'Robert', 'Taken', '5'), "
+        "(2026, 'KC', 'known', 'Cy Known', 'Cy', 'Known', '99')) "
+        "AS t(season, team, gsis_id, full_name, football_name, last_name, pff_id)"
+    )
+    for column in ("position", "pfr_id", "espn_id", "sleeper_id", "headshot_url"):
+        connection.execute(f"ALTER TABLE bronze.nfl_rosters ADD COLUMN {column} VARCHAR")
+    connection.execute("ALTER TABLE bronze.nfl_rosters ADD COLUMN birth_date DATE")
+    connection.execute(
+        "CREATE OR REPLACE TABLE bronze.nfl_players AS SELECT gsis_id, full_name AS display_name, "
+        "position, position AS position_group, birth_date, 70 AS height, 200 AS weight, "
+        "'' AS college_name, 2026 AS draft_year, 1 AS draft_round, 1 AS draft_pick, "
+        "'' AS draft_team, 2026 AS rookie_season, 2026 AS last_season, pfr_id, pff_id, espn_id, "
+        "headshot_url AS headshot FROM bronze.nfl_rosters"
+    )
+    connection.execute(
+        "CREATE OR REPLACE TABLE bronze.nfl_player_week_stats (player_id VARCHAR, "
+        "player_display_name VARCHAR, player_name VARCHAR, position VARCHAR, "
+        "position_group VARCHAR, season INTEGER, week INTEGER)"
+    )
+    for table in PFF_WEEKLY_TABLES:
+        connection.execute(
+            f"CREATE TABLE {table} AS SELECT 2026 AS season, * FROM (VALUES "
+            "('KC', 1, 'Mansoor Delane'), ('ARZ', 2, 'Josh Palmer Jr.'), ('KC', 3, 'Mike Same'), "
+            "('BUF', 4, 'Al Other'), ('KC', 5, 'Bo Taken'), ('KC', 6, 'Cy Known')) "
+            "AS t(team_name, player_id, player)"
+        )
+    query = f"SELECT player_id, pff_id FROM ({players_select(match_pff=True)})"
+    assert dict(connection.execute(query).fetchall()) == {
+        "rookie": "1",
+        "nick": "2",  # the roster's everyday name, and PFF's code of the team
+        "twin1": None,
+        "twin2": None,
+        "mover": None,  # another team
+        "late": None,  # the id is another player's
+        "owner": "5",
+        "known": "99",  # nflverse's own id stays
+    }
+    query = f"SELECT count(pff_id) FROM ({players_select()})"
+    assert connection.execute(query).fetchone() == (2,)

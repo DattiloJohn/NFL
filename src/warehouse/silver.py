@@ -19,8 +19,9 @@ from typing import Final
 import duckdb
 import pandas as pd
 
-from src.core.sql_helpers import SqlText, sql_in_list
+from src.core.sql_helpers import SqlText, sql_in_list, table_exists
 from src.core.teams import TEAM_NAMES, franchise_sql, team_seasons
+from src.players.college import name_key
 from src.players.scoring import ppr_points_sql
 from src.warehouse.corrections import KNOWN_TEAM_DIFFERENCES, corrected_player_stats_sql
 from src.warehouse.warehouse_meta import (
@@ -363,12 +364,52 @@ PLACEHOLDER_IDS: Final[tuple[str, ...]] = ("0", "XX-0000001")
 """Ids the weekly statistics use for no particular player."""
 
 
-def players_select() -> SqlText:
+PFF_WEEKLY_TABLES: Final[tuple[str, ...]] = (
+    "bronze.pff_week_offense_summary",
+    "bronze.pff_week_defense_summary",
+    "bronze.pff_week_special_teams_summary",
+)
+"""PFF's weekly reports that between them name everyone who played."""
+
+
+def pff_ids_by_name_select() -> SqlText:
+    """``(player_id, pff_id)`` of the players whose name, team and season fit one PFF player alone.
+
+    nflverse is late with the ids of new players. Where it does have one, this rule finds the same
+    (8,923 of 8,923 on 2026-12-24).
+    """
+    reports = " UNION ".join(
+        f"SELECT season, {franchise_sql('team_name')} AS team, CAST(player_id AS VARCHAR) AS pff_id, "
+        f"{name_key('player')} AS name_key FROM {table}"
+        for table in PFF_WEEKLY_TABLES
+    )
+    return f"""
+        SELECT player_id, any_value(pff_id) AS pff_id
+        FROM (
+            SELECT DISTINCT player_id, pff_id FROM ({reports}) AS graded
+            JOIN (
+                SELECT season, {franchise_sql("team")} AS team, gsis_id AS player_id,
+                       unnest([{name_key("full_name")},
+                               {name_key("football_name || ' ' || last_name")}]) AS name_key
+                FROM bronze.nfl_rosters WHERE gsis_id <> ''
+            ) AS listed USING (season, team, name_key)
+        )
+        GROUP BY player_id HAVING count(*) = 1
+        QUALIFY count(*) OVER (PARTITION BY any_value(pff_id)) = 1
+    """
+
+
+def players_select(match_pff: bool = False) -> SqlText:
     """One row per player id: biography and the ids other sources use for him.
 
     The player master is completed from the rosters (ids it lacks) and from the statistics
-    (players it does not hold at all).
+    (players it does not hold at all), and with ``match_pff`` from PFF's own reports.
     """
+    matched = (
+        pff_ids_by_name_select()
+        if match_pff
+        else "SELECT NULL::VARCHAR AS player_id, NULL::VARCHAR AS pff_id WHERE false"
+    )
     return f"""
         WITH roster AS (
             SELECT gsis_id AS player_id,
@@ -395,6 +436,10 @@ def players_select() -> SqlText:
         ), ids AS (
             SELECT gsis_id AS player_id FROM master
             UNION SELECT player_id FROM roster UNION SELECT player_id FROM stats
+        ), named AS (
+            SELECT * FROM ({matched}) WHERE pff_id NOT IN (
+                SELECT pff_id FROM master WHERE pff_id IS NOT NULL
+                UNION SELECT pff_id FROM roster WHERE pff_id IS NOT NULL)
         )
         SELECT ids.player_id,
                coalesce(master.display_name, stats.full_name, roster.full_name) AS player_name,
@@ -407,7 +452,7 @@ def players_select() -> SqlText:
                coalesce(stats.first_season, master.rookie_season) AS first_season,
                coalesce(stats.last_season, master.last_season) AS last_season,
                coalesce(master.pfr_id, roster.pfr_id) AS pfr_id,
-               coalesce(master.pff_id, roster.pff_id) AS pff_id,
+               coalesce(master.pff_id, roster.pff_id, named.pff_id) AS pff_id,
                coalesce(master.espn_id, roster.espn_id) AS espn_id,
                roster.sleeper_id,
                coalesce(master.headshot, roster.headshot_url) AS headshot_url
@@ -415,6 +460,7 @@ def players_select() -> SqlText:
         LEFT JOIN master ON master.gsis_id = ids.player_id
         LEFT JOIN roster USING (player_id)
         LEFT JOIN stats USING (player_id)
+        LEFT JOIN named USING (player_id)
         ORDER BY ids.player_id
     """
 
@@ -603,13 +649,19 @@ def reference_total_rule(connection: duckdb.DuckDBPyConnection) -> QualityRule:
 @atomic_build
 def build_players(connection: duckdb.DuckDBPyConnection) -> None:
     """``silver.players`` and ``silver.player_game``."""
+    match_pff = all(table_exists(connection, *table.split(".")) for table in PFF_WEEKLY_TABLES)
     materialize_table(
         connection,
         _build(
             "silver.players",
-            ("bronze.nfl_players", "bronze.nfl_rosters", "bronze.nfl_player_week_stats"),
+            (
+                "bronze.nfl_players",
+                "bronze.nfl_rosters",
+                "bronze.nfl_player_week_stats",
+                *(PFF_WEEKLY_TABLES if match_pff else ()),
+            ),
         ),
-        players_select(),
+        players_select(match_pff),
     )
     materialize_table(
         connection,

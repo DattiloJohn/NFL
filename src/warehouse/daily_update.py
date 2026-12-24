@@ -5,8 +5,9 @@ and the dashboard after it stay as they were, and raises a macOS notification. T
 steps are optional. Without a college download the college tables are made from the files already
 held. The PFF step refreshes the newest season from PFF's API, and its failure is reported without
 stopping the rest. It runs after silver (which gives it the games played) and before gold, which
-reads PFF's tables. The last two steps make the PFF-free copy of the dashboard and upload it to the
-hosted site (README §13). Scheduled by ``config/com.nfl.daily-update.plist``.
+reads PFF's tables; silver is built once more with gold, to match new players to their PFF ids.
+The last two steps make the PFF-free copy of the dashboard and upload it to the hosted site
+(README §13). Scheduled by ``config/com.nfl.daily-update.plist``.
 
     python -m src.warehouse.daily_update
 """
@@ -67,7 +68,8 @@ STEPS: Final[tuple[Step, ...]] = (
     ),
     Step(name="silver", main=warehouse.main, arguments=("--layers", "silver")),
     Step(name="PFF", main=api_load.main, arguments=("--current",), optional=True),
-    Step(name="gold", main=warehouse.main, arguments=("--layers", "gold")),
+    # silver again: it finds new players' PFF ids in the tables just loaded
+    Step(name="gold", main=warehouse.main, arguments=("--layers", "silver", "gold")),
     Step(name="check", main=warehouse.main, arguments=("--check",)),
     Step(name="validate", main=warehouse.main, arguments=("--validate",)),
     Step(name="dashboard", main=build_nfl_analysis_dashboard.main),

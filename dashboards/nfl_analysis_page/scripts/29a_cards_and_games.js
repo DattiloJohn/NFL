@@ -7,18 +7,22 @@ const CARD_ROLES = { QB: "Quarterback", RB: "Running back", WR: "Wide receiver",
 const CARD_TABLES = ["gold.player_season_card", "gold.player_season", "gold.card_statistics", "gold.team_season_card", "gold.team_season"];
 // defenders, kickers and punters have no main card and no player page: their cards are the long tables' statistics
 const MORE_ROLES = { DL: "Defensive lineman", LB: "Linebacker", DB: "Defensive back", K: "Kicker", P: "Punter" };
-// PFF's defensive positions, ranked among themselves. The public site has no pff_ columns, so none of these.
+// PFF's defensive positions, ranked among themselves. They take the place of DL, LB and DB, which keep only the defenders
+// PFF has no position for (all before 2006). The public site has no pff_ columns, so it has DL, LB and DB alone.
 // base: the nflverse role whose catalogue, headline and qualifying minimum the kind shares
 const PFF_KINDS = { PED: { name: "PFF edge rusher", position: "ED", base: "DL" }, PDI: { name: "PFF interior lineman", position: "DI", base: "DL" },
   PLB: { name: "PFF off-ball linebacker", position: "LB", base: "LB" }, PCB: { name: "PFF cornerback", position: "CB", base: "DB" },
   PS: { name: "PFF safety", position: "S", base: "DB" } };
+const PFF_POSITIONS_START = 2006;
 const hasPffPositions = () => hasStatCards() && columnNames("gold.player_stat_card").includes("pff_position");
-const CARD_KINDS = { ...CARD_ROLES, ...MORE_ROLES, ...Object.fromEntries(Object.entries(PFF_KINDS).map(([key, k]) => [key, k.name])),
+const CARD_KINDS = { ...CARD_ROLES, ...Object.fromEntries(Object.entries(PFF_KINDS).map(([key, k]) => [key, k.name])), ...MORE_ROLES,
   TEAM: "Team" };       // the card also ranks teams; TEAM has no player page
 const kindName = role => CARD_KINDS[role].toLowerCase().replace("pff", "PFF");
 const baseRole = role => PFF_KINDS[role]?.base ?? role;
 // where a kind's rows are in gold.player_stat_card, and the table to read them from
-const roleFilter = (role, c = "") => PFF_KINDS[role] ? `${c}pff_position = '${PFF_KINDS[role].position}'` : `${c}role = '${role}'`;
+const isDefense = role => ["DL", "LB", "DB"].includes(baseRole(role));
+const roleFilter = (role, c = "") => PFF_KINDS[role] ? `${c}pff_position = '${PFF_KINDS[role].position}'`
+  : `${c}role = '${role}'${isDefense(role) && hasPffPositions() ? ` AND ${c}pff_position IS NULL` : ""}`;
 const playerCardTable = role => PFF_KINDS[role] ? "(SELECT * REPLACE (pff_percentile AS percentile) FROM gold.player_stat_card)" : "gold.player_stat_card";
 const ID_SHAPE = /^[A-Za-z0-9-]+$/;           // player, game and team ids go into SQL, so only these characters
 const view = { role: "QB", season: null, player: null, panel: "grid", stat: "ppr_points", token: 0, players: [],
@@ -31,7 +35,7 @@ const hasMainCard = role => Object.hasOwn(CARD_ROLES, role) || role === "TEAM";
 const defaultGroup = role => hasMainCard(role) ? "main" : "box";
 const plural = name => name.endsWith("man") ? `${name.slice(0, -3)}men` : name.endsWith("safety") ? `${name.slice(0, -1)}ies` : `${name}s`;
 const cardKinds = () => Object.entries(CARD_KINDS).filter(([role]) => PFF_KINDS[role] ? hasPffPositions() : hasStatCards() || hasMainCard(role))
-  .map(([role, name]) => `<option value="${role}">${plural(name)}</option>`).join("");
+  .map(([role, name]) => `<option value="${role}">${plural(name)}${MORE_ROLES[role] && isDefense(role) && hasPffPositions() ? " (no PFF position)" : ""}</option>`).join("");
 const statCatalogue = () => cached("stat_catalogue", () => snapshotRows("SELECT * FROM gold.stat_catalogue ORDER BY role, sort_order"));
 
 /** The statistic sets a card kind offers, in card order. */
@@ -151,7 +155,11 @@ function playerNamed(text) {
 
 function startCard() {
   $("pc-role").innerHTML = cardKinds();
-  $("pc-role").addEventListener("change", e => { Object.assign(view, { role: e.target.value, player: null, other: null }); showCard(); });
+  $("pc-role").addEventListener("change", e => {
+    Object.assign(view, { role: e.target.value, player: null, other: null });
+    if (PFF_KINDS[view.role] && view.season < PFF_POSITIONS_START) view.season = null;   // the newest season instead
+    showCard();
+  });
   $("pc-other").addEventListener("change", e => {
     const found = playerNamed(e.target.value);
     if (found || !e.target.value.trim()) { view.other = found?.player_id ?? null; showCard(); }
@@ -192,12 +200,15 @@ function followAddress(first = false) {
   showCard();
 }
 
-/** The kind of card to open: a PFF position the page does not hold opens the player's own position instead. */
+/** The kind of card to open. A defender's follows his position of that season: PFF's, or his own where the page holds none. */
 async function availableRole({ role, player, season }) {
-  if (PFF_KINDS[role] && !hasPffPositions()) {
-    const [held] = hasStatCards() && player ? await snapshotRows(`SELECT role FROM gold.player_stat_card WHERE player_id = '${player}'
-      ORDER BY season = ${season ?? 0} DESC, season DESC LIMIT 1`) : [];
-    role = held?.role ?? baseRole(role);
+  if (isDefense(role) && (player || !hasPffPositions())) {
+    const pff = hasPffPositions();
+    const [held] = hasStatCards() && player ? await snapshotRows(`SELECT role${pff ? ", pff_position" : ""} FROM gold.player_stat_card
+      WHERE player_id = '${player}' ORDER BY season = ${season ?? 0} DESC, season DESC LIMIT 1`) : [];
+    const kind = held?.pff_position && Object.keys(PFF_KINDS).find(key => PFF_KINDS[key].position === held.pff_position);
+    role = kind || held?.role || (pff ? role : baseRole(role));
+    if (season && season < PFF_POSITIONS_START) role = baseRole(role);
   }
   return hasStatCards() || hasMainCard(role) ? role : "QB";
 }
@@ -210,7 +221,7 @@ async function showCard() {
     const role = await availableRole(view);
     if (stale()) return;
     view.role = role;
-    const seasons = await seasonsOf(view.role, defaultGroup(view.role));
+    const seasons = await (isDefense(view.role) ? cardSeasons() : seasonsOf(view.role, defaultGroup(view.role)));   // a defender's card may change with the season
     if (stale()) return;
     if (!seasons.includes(view.season)) view.season = seasons[0];
     $("pc-season").innerHTML = seasons.map(s => `<option value="${s}">${s}</option>`).join("");
@@ -277,10 +288,11 @@ async function showCardRows(chosen, stale) {
     ? (await snapshotRows(`SELECT position, strftime(birth_date, '%Y-%m-%d') AS born, college, draft_year, draft_round, draft_pick
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
   if (stale()) return;
+  const position = PFF_KINDS[role] ? CARD_KINDS[role] : bio?.position;
   const facts = rival && isTeam ? [`${season} regular season`] : isTeam ? [
     `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`, record(chosen), `${chosen.games} games`,
   ] : [
-    `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, bio?.position ? esc(bio.position) : null,
+    `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, position ? esc(position) : null,
     bio?.born ? ageToday(bio.born) : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
     bio?.draft_pick ? `drafted ${bio.draft_year}, round ${bio.draft_round}, pick ${bio.draft_pick}` : (bio?.college ? esc(bio.college) : null),
   ].filter(Boolean);
