@@ -330,7 +330,8 @@ The Explorer holds at most 40 million values at once, so **Rows** on a long tabl
 that fit (27 of `nfl_plays`' 372, leaving room for filters); choose others under “Columns” or query the
 table on the Data tab.
 Columns already read are kept for reuse up to the same limit, and the charts on the board share one such
-limit: cards are taken in name order, and one that would pass it says to hide another. The default text size is 110%.
+limit: cards are taken in name order, and one that would pass it says to hide another. The page opens
+in the Parchment dark theme at a text size of 125%, like Baseball Analysis.
 
 A change to a saved query or chart is queued in the browser until the local store takes it; while it
 cannot (server stopped, store over 5 MB) the page says so. Where two ports change the same name, the
@@ -689,10 +690,14 @@ security add-generic-password -U -s nfl-analysis-r2 -a R2_SECRET_ACCESS_KEY -T /
 **Making it private again:** delete that Access application (the address falls back to "All Workers"), delete
 `PUBLIC_SITE`, restore the `[ai]` binding in `wrangler.toml` and deploy. The Worker then requires a token for
 `ACCESS_AUD`, which must be the tag of the application covering the site, and "Ask AI" runs on Workers AI.
+To show its box again, delete `dashboards/nfl_analysis_page/scripts/25a_no_ask_ai_online.js` (which hides it
+online) and its test, then publish the page.
 
 The daily update (§1) runs the build and the upload as its last two steps, so the hosted site follows
-the local dashboard each morning (about 0.5 GB sent). If either fails, the site keeps the previous
-data and the job raises its notification. It does not redeploy the Worker.
+the local dashboard each morning (about 0.5 GB sent). It uploads with `--checked`, which shows the time as
+"Last checked" at the top of the page; a manual `--upload` leaves that out until the next morning. If
+either fails, the site keeps the previous data and the job raises its notification. It does not redeploy
+the Worker.
 
 Each upload keeps the folder the page read until then and deletes older ones, so a tab opened before
 the last upload still works. One opened before two uploads says to reload.
