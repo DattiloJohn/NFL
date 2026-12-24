@@ -879,6 +879,25 @@ console.log(JSON.stringify([read("P", rows), read("TEAM", rows).length, Object.k
     assert linebacker == 9  # the overall grade is chosen for both the front seven and coverage
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_age_is_todays_and_the_birth_date_reads_month_day_year(tmp_path: Path) -> None:
+    script = f"""const ZONE = "America/New_York";
+{template_functions("ageToday")}
+const pairs = [["1996-05-21", "2026-12-24"], ["1996-05-21", "2026-05-21"], ["1996-05-21", "2026-05-20"],
+  ["1996-05-21", "2026-05-22"], ["2000-02-29", "2025-02-28"], ["2000-02-29", "2025-03-01"]];
+console.log(JSON.stringify([pairs.map(pair => ageToday(...pair)), ageToday("1996-05-21")]));"""
+    ages, now = run_script(script, tmp_path)
+    assert ages == [
+        "30 years 217 days (born May 21, 1996)",
+        "30 years 0 days (born May 21, 1996)",
+        "29 years 364 days (born May 21, 1996)",
+        "30 years 1 day (born May 21, 1996)",
+        "24 years 365 days (born February 29, 2000)",
+        "25 years 0 days (born February 29, 2000)",
+    ]
+    assert now.endswith(" (born May 21, 1996)")
+
+
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
     card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
     assert "tatistics" not in card

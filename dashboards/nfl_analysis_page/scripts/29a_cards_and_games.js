@@ -71,6 +71,15 @@ const weekName = (week, type) => type === "REG" || type === undefined ? `Week ${
 const playerLink = (id, name, role, season) => ID_SHAPE.test(id ?? "") && Object.hasOwn(CARD_ROLES, role)
   ? `<a href="#player=${id}&role=${role}&season=${season}">${esc(name)}</a>` : esc(name ?? "—");
 
+/** The age today and the date of birth, such as "30 years 217 days (born May 21, 1996)"; both dates are YYYY-MM-DD. */
+function ageToday(born, today = new Date().toLocaleDateString("en-CA", { timeZone: ZONE })) {
+  const [year, month, day] = born.split("-").map(Number);
+  const years = Number(today.slice(0, 4)) - year - (today.slice(5) < born.slice(5) ? 1 : 0);   // one less before this year's birthday
+  const days = Math.round((Date.parse(today) - Date.UTC(year + years, month - 1, day)) / 86400000);
+  const date = new Date(born).toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
+  return `${years} years ${days} day${days === 1 ? "" : "s"} (born ${date})`;
+}
+
 // ---- the address: #player=…&role=…&season=…&panel=…
 function cardAddress() {
   const params = new URLSearchParams({ player: view.player ?? "", role: view.role, season: view.season ?? "", panel: view.panel });
@@ -242,16 +251,14 @@ async function showCardRows(chosen, stale) {
     .map(async sql => sql ? picksFirst(role, await snapshotRows(sql)) : []));
   const [rows, rivalRows] = rival ? alignedRows(mine, theirs) : [mine, null];
   const bio = !isTeam && TABLES.has("silver.players")
-    ? (await snapshotRows(`SELECT position, date_sub('year', birth_date, make_date(${season}, 9, 1)) AS age,
-          date_diff('day', birth_date + to_years(date_sub('year', birth_date, make_date(${season}, 9, 1))), make_date(${season}, 9, 1)) AS age_days,
-          strftime(birth_date, '%-d %B %Y') AS born, college, draft_year, draft_round, draft_pick
+    ? (await snapshotRows(`SELECT position, strftime(birth_date, '%Y-%m-%d') AS born, college, draft_year, draft_round, draft_pick
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
   if (stale()) return;
   const facts = rival && isTeam ? [`${season} regular season`] : isTeam ? [
     `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`, record(chosen), `${chosen.games} games`,
   ] : [
     `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, bio?.position ? esc(bio.position) : null,
-    isNum(bio?.age) ? `${bio.age} years ${bio.age_days} days on 1 September ${season} (born ${bio.born})` : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
+    bio?.born ? ageToday(bio.born) : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
     bio?.draft_pick ? `drafted ${bio.draft_year}, round ${bio.draft_round}, pick ${bio.draft_pick}` : (bio?.college ? esc(bio.college) : null),
   ].filter(Boolean);
   $("pp-head").innerHTML = facts.map(f => `<span>${f}</span>`).join("");

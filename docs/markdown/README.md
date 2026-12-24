@@ -323,7 +323,8 @@ selector: **Main card**, **Box score**, **PFF summary** and each PFF split; Defe
 Defensive backs, Kickers and Punters start on Box score. A player page is
 `#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
 day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
-three directions for a pass, so the maps are grids, not field charts. Offensive linemen have no
+three directions for a pass, so the maps are grids, not field charts. Beside the player's name is the age
+today (Eastern time, whichever season is shown) with the date of birth, “30 years 217 days (born May 21, 1996)”. Offensive linemen have no
 cards, and defenders, kickers and punters no player page.
 
 Any card can be read **side by side with** another player of the same kind, or another team, of the
