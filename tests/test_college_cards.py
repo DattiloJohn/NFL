@@ -141,6 +141,10 @@ def connection() -> Iterator[duckdb.DuckDBPyConnection]:
                 {"punts": "4", "puntYards": "180", "puntsInside20": "0", "touchbacks": "0"},
             )
         connection.register("_college_catalogue", card_catalogue())
+        connection.execute(
+            "CREATE TABLE silver.college_pff_players "
+            "(season INTEGER, player_id VARCHAR, pff_id VARCHAR, pff_position VARCHAR)"
+        )
         for name, select in (
             ("silver.college_games", college_games_select),
             ("silver.college_team_game", college_team_game_select),
@@ -223,6 +227,21 @@ def test_every_statistic_is_on_the_catalogue_and_in_the_study() -> None:
     for entity in college_stability.ENTITIES:
         target = college_stability.SEASON_TARGETS[entity]
         assert entity in college_stability.STATS[target].entities
+
+
+def test_a_position_counts_only_where_it_fits_the_role(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    connection.execute(
+        f"INSERT INTO silver.college_pff_players VALUES (2024, '{CATCHER}', '1', 'CB'), "
+        f"(2024, '{TACKLER}', '2', 'CB')"
+    )
+    positions = connection.execute(
+        "SELECT DISTINCT role, pff_position, pff_percentile IS NOT NULL "
+        f"FROM ({player_season_card_select()}) WHERE season = 2024 AND role IN ('REC', 'DEF') "
+        "ORDER BY role"
+    ).fetchall()
+    assert positions == [("DEF", "CB", True), ("REC", None, False)]
 
 
 def test_a_kicker_with_a_tackle_is_no_defender_and_team_is_no_player(

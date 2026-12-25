@@ -30,8 +30,14 @@ logger = get_logger(__name__)
 
 HOSTED_DIRECTORY: Final[Path] = DASHBOARD_DIRECTORY / "hosted_site"
 PFF_PREFIX: Final[str] = "pff_"
-LOCAL_TABLES: Final[tuple[str, ...]] = ("bronze.cfb_",)
-"""How the names of the tables never hosted start, besides PFF's."""
+LOCAL_TABLES: Final[tuple[str, ...]] = (
+    "bronze.cfb_",
+    "silver.college_pff_",
+    "gold.college_player_stat_card",
+    "gold.college_team_stat_card",
+    "gold.college_stat_catalogue",
+)
+"""How the names of the tables never hosted start, besides ``pff_``: raw college games and PFF on them."""
 PFF_STAT: Final[str] = "stat LIKE 'pff!_%' ESCAPE '!'"
 
 

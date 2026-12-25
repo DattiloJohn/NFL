@@ -1,13 +1,14 @@
 /* What only College shows in the tabs of 29a_cards_and_games.js: its lists of players, game log, games and standings.
-   The figures are ESPN's box scores from 2008, bowls and playoffs included; a game has no betting line, EPA or snaps. */
+   The figures are ESPN's box scores from 2008, bowls and playoffs included; a game has no betting line, EPA or snaps.
+   On this computer PFF's season reports add the positions and every statistic of gold.college_player_stat_card. */
 const collegeDefenseSeasons = () => cached("seasons|DEF", () => snapshotRows(
   "SELECT DISTINCT season FROM gold.college_player_season_card WHERE role = 'DEF' ORDER BY season DESC").then(rows => rows.map(r => r.season)));
 
 /** SQL for the names the card's picker offers, the season's leaders first. */
 function collegePlayersSql(role, season) {
   return `SELECT player_id, any_value(player_name) AS player_name, any_value(team) AS team, any_value(games) AS games FROM gold.college_player_season_card
-    WHERE role = '${role}' AND season = ${season} GROUP BY player_id
-    ORDER BY max(value) FILTER (WHERE stat = '${HEADLINE[role]}') DESC NULLS LAST, player_name`;
+    WHERE ${roleFilter(role)} AND season = ${season} GROUP BY player_id
+    ORDER BY max(value) FILTER (WHERE stat = '${HEADLINE[baseRole(role)]}') DESC NULLS LAST, player_name`;
 }
 
 /** The statistics of the rolling trend; a function, because 29a asks before this file has run. */

@@ -222,6 +222,16 @@ by name, team and season, only if one player fits one PFF id; the same rule give
 * Defense is NULL before 2024 (ESPN has it for about half of 2023's games and few before), and punts
   inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles are not used.
 
+**PFF on college players** (`src/players/college_pff.py`), local only, from 2014:
+
+* `silver.college_pff_teams` pairs PFF's franchise ids with ESPN's team ids by the players' names the two rosters
+  share (139 teams, one to one); the build fails if an FBS team of a season PFF has stays without one.
+* `silver.college_pff_players` gives an ESPN player-season its PFF id and PFF position. nflverse's PFF id decides for
+  those who reached the NFL, then a hand list of players the sources name differently (`data/raw/pff/college_nicknames.json`, local as it holds PFF ids), then season, school
+  and name. Two possible matches, or an id that would change between seasons, are left out. Of the qualified seasons
+  99-100% match (kickers 98%; checked 2026-12-24).
+* No scheduled job refreshes PFF's college reports: run `python3 -m src.pff.api_load --college` (§1), then the warehouse.
+
 ## 6. Gold
 
 `gold.college_player_season` holds one row per FBS player, team and season from 2008: passing, rushing
@@ -238,10 +248,20 @@ against FBS players of the role or FBS teams:
 * A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
   together), DEF (from 2024, all defenders together), K and P. One player can have several; kickers, punters
   and players with a role on offense are defenders too only from ten defensive plays.
+* `pff_position` is PFF's position where it is one of the role's (WR or TE for REC; ED, DI, LB, CB or S for DEF) and
+  `pff_percentile` the rank within it. Both are paid data and never hosted, so the public page keeps REC and DEF.
 * Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
   for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
 * The build fails unless it reproduces the published totals above and four team records (LSU 2019, Alabama
   2020, Georgia 2022, Ohio State 2014).
+
+**PFF's college statistics** (`src/players/college_pff.py`, by the NFL's loader in `stat_cards.py`):
+`gold.college_player_stat_card` (season, role, player, stat group, statistic), `gold.college_team_stat_card` and
+`gold.college_stat_catalogue` hold every column of `bronze.pff_college_*`, bowls included. Players, roles and minimums
+are the college card's, so the ranking is among FBS players. Players below the minimum have the group `pff_summary`
+only; the splits would double the table. For teams PFF has pass blocking and run direction alone. PFF has defenders
+from 2014, but the cards start them in 2024, with ESPN's box scores. None of these tables, nor
+`silver.college_pff_*`, is ever hosted (`LOCAL_TABLES` in `dashboards/build_hosted_site.py`).
 
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
@@ -453,8 +473,9 @@ Settings → **Football** picks **NFL** (the default) or **College**, on the pub
 tables the Explorer and Data tabs list, sets the title (NFL Analysis or College Football Analysis) and is
 saved in the browser. College tables are `bronze.cfb_*`, `bronze.pff_college_*` and `college_*` in silver and
 gold. Both have the same tabs. College's Games, Percentile card, Leaderboard and Stat stability read
-`college_*` tables (§6): ESPN's box scores from 2008, bowls and playoffs included, with no PFF grades, EPA,
-snaps or betting lines. Its player page has the career grid, similar players, rolling trend and game log.
+`college_*` tables (§6): ESPN's box scores from 2008, bowls and playoffs included, with no EPA or betting lines.
+On this computer the cards and leaderboard also have PFF's statistics from 2014 and its positions (wide receivers and
+tight ends, five kinds of defender), ranked within the position; Stat stability uses ESPN's alone. Its player page has the career grid, similar players, rolling trend and game log.
 A link to a card opens the football it is of (college ids are all digits); a link to a tab keeps the choice. A query can still name a table of the other one, and an
 NFL player keeps his College panel. Each choice keeps its own chart, query text, run history and joins. Saved
 queries and charts are also separate on the public site; the local server keeps one list for both. Code: `00a_nfl_or_college.js` and

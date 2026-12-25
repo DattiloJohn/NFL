@@ -103,6 +103,22 @@ class PffSource(BaseModel):
     """A column whose values split a player's row into several (the run direction)."""
 
 
+class PffLeague(BaseModel):
+    """Where a league's PFF season tables are and how their rows are joined."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    prefix: str
+    rows: SqlText
+    """Which rows of a table, called ``stats``, count."""
+    players: SqlText
+    """The join from ``stats`` to ``ids``, whose ``player_id`` is the card's."""
+    teams: SqlText
+    """The query mapping PFF's ``team_id`` to the card's ``team``."""
+    roles: Mapping[str, str] = {}
+    """The card's role for one of :class:`PffSource`, where it has another."""
+
+
 def _pff(table: str, group: str, title: str, roles: tuple[str, ...], **extra: object) -> PffSource:
     return PffSource.model_validate(
         {"table": table, "group": f"pff_{group}", "title": title, "roles": roles, **extra}
@@ -736,15 +752,24 @@ _PFF_IDS: Final[str] = """(
     WHERE pff_id IS NOT NULL GROUP BY pff_id HAVING count(DISTINCT player_id) = 1) AS ids"""
 
 
-def _pff_wide(source: PffSource, table: str, column: str, franchises: str) -> tuple[SqlText, str]:
-    """The FROM and key of one PFF table's regular-season rows: a player, or a team."""
+def _nfl_pff(franchises: SqlText) -> PffLeague:
+    return PffLeague(
+        prefix="bronze.pff_season_",
+        rows="stats.span = 'REG'",
+        players=f"{_PFF_IDS} ON ids.pff_id = CAST(stats.player_id AS VARCHAR)",
+        teams=franchises,
+    )
+
+
+def _pff_wide(source: PffSource, table: str, column: str, league: PffLeague) -> tuple[SqlText, str]:
+    """The FROM and key of one PFF table's rows: a player, or a team."""
     if source.roles == TEAM:
         return (
-            f"{table} AS stats JOIN ({franchises}) AS teams ON teams.team_id = stats.{column}",
+            f"{table} AS stats JOIN ({league.teams}) AS teams ON teams.team_id = stats.{column}",
             "teams.team",
         )
     return (
-        f"{table} AS stats JOIN {_PFF_IDS} ON ids.pff_id = CAST(stats.player_id AS VARCHAR)",
+        f"{table} AS stats JOIN {league.players}",
         "ids.player_id",
     )
 
@@ -774,29 +799,29 @@ def _load_pff_table(
     source: PffSource,
     name: str,
     columns: list[str],
-    franchises: str,
+    league: PffLeague,
 ) -> list[Statistic]:
     """Load one PFF table's ``columns`` and return their catalogue rows."""
     if not columns:
         return []
-    table = f"bronze.pff_season_{name}"
+    table = f"{league.prefix}{name}"
     held = {row[0] for row in connection.execute(f"DESCRIBE {table}").fetchall()}
     franchise_column = "team_id" if "team_id" in held else "franchise_id"
-    joined, key = _pff_wide(source, table, franchise_column, franchises)
+    joined, key = _pff_wide(source, table, franchise_column, league)
     scope = "T" if source.roles == TEAM else "P"
     splits_by: list[str | None] = [None]
     if source.pivot:
         splits_by = [
             row[0]
             for row in connection.execute(
-                f"SELECT DISTINCT {source.pivot} FROM {table} WHERE span = 'REG' ORDER BY 1"
+                f"SELECT DISTINCT {source.pivot} FROM {table} AS stats WHERE {league.rows} ORDER BY 1"
             ).fetchall()
         ]
     rows: list[Statistic] = []
     for split in splits_by:
         prefix = f"pff_{source.table}__" + (f"{split}_" if split else "")
         names = {column: prefix + column for column in columns}
-        where = "stats.span = 'REG'" + (f" AND stats.{source.pivot} = '{split}'" if split else "")
+        where = league.rows + (f" AND stats.{source.pivot} = '{split}'" if split else "")
         selected = ", ".join(_combined(c) if source.pivot else f'stats."{c}"' for c in columns)
         group_by = " GROUP BY ALL" if source.pivot else ""
         _load(
@@ -829,28 +854,30 @@ def _load_pff_table(
                         kick=_KICKS.get(source.table.removeprefix("position_"), ""),
                     ),
                 )
-                for role in source.roles
+                for role in dict.fromkeys(league.roles.get(role, role) for role in source.roles)
             ]
     return rows
 
 
-def _load_pff(connection: duckdb.DuckDBPyConnection, franchises: str) -> list[Statistic]:
+def load_pff(connection: duckdb.DuckDBPyConnection, league: PffLeague) -> list[Statistic]:
     """Load every PFF group whose tables exist and return the catalogue rows."""
     rows: list[Statistic] = []
-    with_teams = _has(connection, "bronze.pff_season_team_stats_offense_overall_success")
-    sources = (*PFF_SOURCES, *(PFF_TEAM_SOURCES if with_teams else ()))
-    present = [s for s in sources if _has(connection, f"bronze.pff_season_{s.table}")]
+    present = [
+        source
+        for source in (*PFF_SOURCES, *PFF_TEAM_SOURCES)
+        if _has(connection, f"{league.prefix}{source.table}")
+    ]
     seen: set[str] = set()
     for source in present:
-        columns = _columns(connection, f"bronze.pff_season_{source.table}")
+        columns = _columns(connection, f"{league.prefix}{source.table}")
         seen.update(columns)
-        rows += _load_pff_table(connection, source, source.table, columns, franchises)
+        rows += _load_pff_table(connection, source, source.table, columns, league)
     for extra, base in PFF_EXTRAS.items():
         parent = next((s for s in present if s.table == base), None)
-        if parent and _has(connection, f"bronze.pff_season_{extra}"):
-            added = [c for c in _columns(connection, f"bronze.pff_season_{extra}") if c not in seen]
+        if parent and _has(connection, f"{league.prefix}{extra}"):
+            added = [c for c in _columns(connection, f"{league.prefix}{extra}") if c not in seen]
             rows += _load_pff_table(
-                connection, parent.model_copy(update={"table": extra}), extra, added, franchises
+                connection, parent.model_copy(update={"table": extra}), extra, added, league
             )
     return rows
 
@@ -1010,7 +1037,7 @@ def _load_detail_positions(connection: duckdb.DuckDBPyConnection) -> None:
         """)
 
 
-def _percentile_sql(
+def percentile_sql(
     card: str, pool: str, name: str = "percentile", excluded: str = "direction, upto, level"
 ) -> SqlText:
     """``card`` rows with each value's percentile among the qualified of its ``pool``."""
@@ -1029,10 +1056,12 @@ def _percentile_sql(
     """
 
 
-def _ranked_within(card: SqlText, position: str, name: str) -> SqlText:
+def ranked_within(
+    card: SqlText, position: str, name: str, statistic: str = "stat_group, stat"
+) -> SqlText:
     """``card`` with the percentile ``name`` among the qualified of the same ``position`` column."""
-    ranked = _percentile_sql(
-        card, f"season, {position}, stat_group, stat", name, "pool_size, upto, level"
+    ranked = percentile_sql(
+        card, f"season, {position}, {statistic}", name, "pool_size, upto, level"
     )
     return f"""
         SELECT * REPLACE (CASE WHEN {position} IS NOT NULL THEN {name} END AS {name})
@@ -1044,6 +1073,36 @@ def _build(table: str, depends_on: tuple[str, ...]) -> TableBuild:
     return TableBuild(
         table=table, layer="gold", sources=SOURCE_FILES, depends_on=depends_on, builder=BUILDER
     )
+
+
+LONG_CARD_CHECKS: Final[tuple[tuple[str, SqlText], ...]] = (
+    ("percentiles_out_of_range", "SELECT count(*) FROM {} WHERE percentile NOT BETWEEN 1 AND 100"),
+)
+
+
+def start_long_cards(connection: duckdb.DuckDBPyConnection) -> None:
+    """The empty long table the loaders fill."""
+    connection.execute(
+        "CREATE OR REPLACE TEMP TABLE _long (scope VARCHAR, season INTEGER, key VARCHAR, "
+        "stat_group VARCHAR, stat VARCHAR, value DOUBLE)"
+    )
+
+
+def catalogue_of(
+    connection: duckdb.DuckDBPyConnection, statistics: list[Statistic]
+) -> pd.DataFrame:
+    """The loaded ``statistics`` in card order with their formats, uncharted seasons taken out."""
+    _drop_uncharted(connection)
+    spec = pd.DataFrame([entry.model_dump() for entry in statistics])
+    spec["sort_order"] = range(len(spec))
+    spec["scope"] = ["T" if role == "TEAM" else "P" for role in spec["role"]]
+    spec["group_label"] = spec["stat_group"].map(GROUP_LABELS)
+    spec["source"] = spec["stat"].map(stat_source)
+    spec = spec.merge(_formats(connection), on=["scope", "stat_group", "stat"])
+    return spec[
+        ["scope", "role", "stat_group", "group_label", "section", "stat", "label", "direction",
+         "number_format", "sort_order", "source"]
+    ]  # fmt: skip
 
 
 def build_stat_cards(
@@ -1058,18 +1117,9 @@ def build_stat_cards(
     """
     if not _has(connection, "bronze.nfl_player_week_stats"):
         return
-    connection.execute(
-        "CREATE OR REPLACE TEMP TABLE _long (scope VARCHAR, season INTEGER, key VARCHAR, "
-        "stat_group VARCHAR, stat VARCHAR, value DOUBLE)"
-    )
-    statistics = _load_box(connection) + _load_pff(connection, franchises)
-    _drop_uncharted(connection)
-    spec = pd.DataFrame([entry.model_dump() for entry in statistics])
-    spec["sort_order"] = range(len(spec))
-    spec["scope"] = ["T" if role == "TEAM" else "P" for role in spec["role"]]
-    spec["group_label"] = spec["stat_group"].map(GROUP_LABELS)
-    spec["source"] = spec["stat"].map(stat_source)
-    spec = spec.merge(_formats(connection), on=["scope", "stat_group", "stat"])
+    start_long_cards(connection)
+    statistics = _load_box(connection) + load_pff(connection, _nfl_pff(franchises))
+    spec = catalogue_of(connection, statistics)
     connection.register("_spec", spec)
     connection.execute(
         f"CREATE OR REPLACE TEMP TABLE _players AS {_players_sql(minimums, _has(connection, 'bronze.nfl_snap_counts'))}"
@@ -1098,8 +1148,8 @@ def build_stat_cards(
     _load_pff_positions(connection)
     _load_detail_positions(connection)
     # ranked again within each position; pff_ columns are never hosted, detail_ ones are
-    positions_ranked = _ranked_within(
-        _ranked_within(player_card, "pff_position", "pff_percentile"),
+    positions_ranked = ranked_within(
+        ranked_within(player_card, "pff_position", "pff_percentile"),
         "detail_position",
         "detail_percentile",
     )
@@ -1113,13 +1163,13 @@ def build_stat_cards(
     materialize_table(
         connection,
         _build("gold.player_stat_card", sources),
-        _percentile_sql(positions_ranked, "season, role, stat_group, stat")
+        percentile_sql(positions_ranked, "season, role, stat_group, stat")
         + " ORDER BY role, stat_group, season, player_id, stat",
     )
     materialize_table(
         connection,
         _build("gold.team_stat_card", sources),
-        _percentile_sql(team_card, "season, stat_group, stat")
+        percentile_sql(team_card, "season, stat_group, stat")
         + " ORDER BY stat_group, season, team, stat",
     )
     held = connection.execute(
@@ -1130,11 +1180,8 @@ def build_stat_cards(
     materialize_frame(
         connection,
         _build("gold.stat_catalogue", ("gold.player_stat_card", "gold.team_stat_card")),
-        catalogue[
-            ["role", "stat_group", "group_label", "section", "stat", "label", "direction",
-             "number_format", "sort_order", "source"]
-        ],
-    )  # fmt: skip
+        catalogue.drop(columns="scope"),
+    )
     connection.unregister("_spec")
     connection.execute("DROP TABLE _long")
     connection.execute("DROP TABLE _players")
@@ -1146,10 +1193,9 @@ def build_stat_cards(
             table,
             [
                 duplicate_rule(connection, table, ("season", key, "stat_group", "stat")),
-                count_rule(
-                    connection,
-                    "percentiles_out_of_range",
-                    f"SELECT count(*) FROM {table} WHERE percentile NOT BETWEEN 1 AND 100",
+                *(
+                    count_rule(connection, name, sql.format(table))
+                    for name, sql in LONG_CARD_CHECKS
                 ),
             ],
         )

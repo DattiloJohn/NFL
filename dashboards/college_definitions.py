@@ -116,6 +116,13 @@ _CARD: Final[Mapping[str, str]] = {
     "percentile": "Rank against the qualified, 1 to 100 (100 is best; for neutral statistics, highest).",
 }
 
+_LONG: Final[Mapping[str, str]] = {
+    **{name: _CARD[name] for name in ("season", "qualified", "pool_size", "percentile")},
+    "stat_group": "Set of PFF season reports the statistic is from (pff_summary, pff_passing_depth, ...).",
+    "stat": "Which statistic the row holds: pff_, the report's name and the column's.",
+    "value": "PFF: the season's value, bowls included; rates are percents. Statistics not charted that season have no row, nor have the splits (all groups but pff_summary) of players not qualified.",
+}
+
 _ROLE: Final = "What he did that season, as a box score names no position: QB, RB, REC (receivers and tight ends), DEF (from 2024), K or P; TEAM for a team."
 
 COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
@@ -293,6 +300,48 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "player_name": "Player name, as ESPN last listed it that season.",
         "team": "The FBS college or colleges he played for that season.",
         "games": "Games with a line in a box score.",
+        "pff_position": "PFF: the season's position where it is one of the role's: WR or TE for REC; ED (edge), DI (interior line), LB (off-ball), CB or S for DEF. Empty before 2014 and for players not matched.",
+        "pff_percentile": "PFF: as percentile, against the qualified of the same season and pff_position.",
+    },
+    "silver.college_pff_teams": {
+        "franchise_id": "PFF's id of the team.",
+        "team": _GAME["team"],
+    },
+    "silver.college_pff_players": {
+        "season": _CARD["season"],
+        "player_id": "ESPN's college player id, as text.",
+        "pff_id": "PFF's player id, the same in college and the NFL: from nflverse for those who reached it, else matched on season, school and name.",
+        "pff_position": "PFF: the position he played most that season (ED edge, DI interior line, HB running back).",
+    },
+    "gold.college_player_stat_card": {
+        **_LONG,
+        "role": _ROLE,
+        "player_id": "ESPN's college player id, as text.",
+        "player_name": "Player name, as ESPN last listed it that season.",
+        "team": "The FBS college or colleges he played for that season.",
+        "games": "Games with a line in an ESPN box score.",
+        "pff_position": "PFF: the season's position, as in gold.college_player_season_card.",
+        "pff_percentile": "PFF: as percentile, against the qualified of the same season and pff_position.",
+    },
+    "gold.college_team_stat_card": {
+        **_LONG,
+        "team": _GAME["team"],
+        "team_name": _GAME["school"],
+        "abbreviation": "ESPN's short code of the team.",
+        "wins": "Wins.",
+        "losses": "Losses.",
+        "ties": "Ties.",
+    },
+    "gold.college_stat_catalogue": {
+        **{
+            name: _CARD[name]
+            for name in ("label", "direction", "number_format", "section", "sort_order")
+        },
+        "role": _ROLE,
+        "stat_group": _LONG["stat_group"],
+        "group_label": "The set's name, as the card shows it.",
+        "stat": _LONG["stat"],
+        "source": "Website the statistic comes from, as the card's tooltip names it.",
     },
     "gold.college_team_season": {
         **{

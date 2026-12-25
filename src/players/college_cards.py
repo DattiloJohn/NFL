@@ -24,6 +24,7 @@ from src.core.sql_helpers import SqlText
 from src.players.college import REFERENCE_TOTALS
 from src.players.college_games import DEFENSE_FIRST_SEASON
 from src.players.season_cards import Direction, StatFormat
+from src.players.stat_cards import percentile_sql, ranked_within
 from src.warehouse.warehouse_meta import (
     TableBuild,
     atomic_build,
@@ -36,7 +37,10 @@ from src.warehouse.warehouse_meta import (
 
 CollegeRole = Literal["QB", "RB", "REC", "DEF", "K", "P", "TEAM"]
 PLAYER_ROLES: Final[tuple[CollegeRole, ...]] = ("QB", "RB", "REC", "DEF", "K", "P")
-SOURCE_FILES: Final[tuple[str, ...]] = ("src/players/college_cards.py",)
+SOURCE_FILES: Final[tuple[str, ...]] = (
+    "src/players/college_cards.py",
+    "src/players/stat_cards.py",
+)
 SOURCE: Final[str] = "ESPN box scores, from SportsDataverse (CC BY 4.0)"
 QUALIFYING: Final[dict[CollegeRole, SqlText]] = {
     "QB": "sum(attempts) >= 14 * any_value(team_games)",
@@ -214,21 +218,6 @@ def values_sql(entries: tuple[CollegeStat, ...]) -> SqlText:
     return ", ".join(f"CAST({entry.sql} AS DOUBLE) AS {entry.stat}" for entry in entries)
 
 
-def ranked(long: SqlText, keys: str) -> SqlText:
-    """``long`` with each value's percentile among the qualified ones that share its ``keys``."""
-    return f"""
-        SELECT * EXCLUDE (below, level),
-               CAST(greatest(1, least(100, round(100 * CASE direction
-                    WHEN 'lower' THEN 1 - (below - level / 2.0) / nullif(pool_size, 0)
-                    ELSE (below - level / 2.0) / nullif(pool_size, 0) END))) AS INTEGER) AS percentile
-        FROM (
-            SELECT *, count(*) FILTER (WHERE qualified) OVER (PARTITION BY {keys}) AS pool_size,
-                   count(*) FILTER (WHERE qualified) OVER (PARTITION BY {keys} ORDER BY value) AS below,
-                   count(*) FILTER (WHERE qualified) OVER (PARTITION BY {keys}, value) AS level
-            FROM ({long})
-        )"""
-
-
 def player_season_card_select() -> SqlText:
     """Each player's season in each of his roles, one row per statistic.
 
@@ -236,7 +225,16 @@ def player_season_card_select() -> SqlText:
     more than he throws), or more often than he ran and caught; the others go by carries against
     catches. Fewer than ten plays and one a game give no role on offense.
     A kicker, a punter or a player with a role on offense is a defender too from ten defensive plays.
+    ``pff_position`` is PFF's position where it is one of the role's, and ``pff_percentile`` the rank
+    within it (paid data: neither column is hosted).
     """
+    card = """
+        SELECT long.*, catalogue.* EXCLUDE (role, stat),
+               CASE WHEN role = 'REC' AND pff.pff_position IN ('WR', 'TE') THEN pff.pff_position
+                    WHEN role = 'DEF' AND pff.pff_position IN ('ED', 'DI', 'LB', 'CB', 'S')
+                    THEN pff.pff_position END AS pff_position
+        FROM long JOIN _college_catalogue AS catalogue USING (role, stat)
+        LEFT JOIN silver.college_pff_players AS pff USING (season, player_id)"""
     one_role = " UNION ALL BY NAME ".join(
         f"""
         SELECT * FROM (UNPIVOT (
@@ -278,7 +276,7 @@ def player_season_card_select() -> SqlText:
                 FROM lines GROUP BY ALL
             ) JOIN with_team USING (season, player_id)
         ), long AS ({one_role})
-        {ranked("SELECT * FROM long JOIN _college_catalogue AS catalogue USING (role, stat)", "season, role, stat")}
+        {percentile_sql(ranked_within(card, "pff_position", "pff_percentile", "stat"), "season, role, stat", excluded="upto, level")}
         ORDER BY season, role, player_id, sort_order
     """
 
@@ -316,7 +314,8 @@ def team_season_card_select() -> SqlText:
                stat, value, catalogue.* EXCLUDE (role, stat)
         FROM (UNPIVOT gold.college_team_season ON {names} INTO NAME stat VALUE value)
         JOIN _college_catalogue AS catalogue USING (stat) WHERE catalogue.role = 'TEAM'"""
-    return f"{ranked(long, 'season, stat')} ORDER BY season, team, sort_order"
+    ranked = percentile_sql(long, "season, stat", excluded="upto, level")
+    return f"{ranked} ORDER BY season, team, sort_order"
 
 
 def _build(table: str, *depends_on: str) -> TableBuild:
@@ -339,7 +338,11 @@ def build_college_cards(connection: duckdb.DuckDBPyConnection) -> None:
     games = ("silver.college_player_game", "silver.college_team_game")
     connection.register("_college_catalogue", card_catalogue().drop(columns="source"))
     try:
-        materialize_table(connection, _build(card, *games), player_season_card_select())
+        materialize_table(
+            connection,
+            _build(card, *games, "silver.college_pff_players"),
+            player_season_card_select(),
+        )
         materialize_table(
             connection, _build(teams, games[1], "bronze.cfb_teams"), team_season_select()
         )

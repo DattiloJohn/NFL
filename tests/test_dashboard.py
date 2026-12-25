@@ -121,13 +121,20 @@ def template_functions(*names: str) -> str:
     return "\n".join(sources)
 
 
-def position_kind_helpers() -> str:
-    """The page's position kinds and the helpers its card queries read them with."""
+def position_kind_helpers(own: str = "", roles: str = "{}") -> str:
+    """The page's position kinds and the helpers its card queries read them with.
+
+    ``own`` is ``college_`` for college, and ``roles`` the kinds of player with a main card.
+    """
     start = TEMPLATE.index("const POSITION_KINDS")
-    lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
+    lines = TEMPLATE[start : TEMPLATE.index("const ID_SHAPE")]
     kinds = lines[: lines.index("/** Where the positions come from")]
-    roles = 'const OWN = "", CARD_ROLES = {}, MORE_ROLES = {};\n'
-    return roles + kinds + lines[lines.index("const CARD_KINDS") :]
+    tables = "".join(
+        TEMPLATE[at : TEMPLATE.index("\n", at) + 1]
+        for at in (TEMPLATE.index("const CARD_TABLES ="), TEMPLATE.index("const STAT_TABLES ="))
+    )
+    constants = f'const OWN = "{own}", CARD_ROLES = {roles}, MORE_ROLES = {{}};\n'
+    return constants + tables + kinds + lines[lines.index("const positionNames") :]
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -891,6 +898,39 @@ console.log(JSON.stringify([read("P", rows), read("TEAM", rows).length, Object.k
     assert team == 3
     assert cornerback == "PFF"  # a PFF position shows its own position's picks
     assert linebacker == 9  # the overall grade is chosen for both the front seven and coverage
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_college_position_keeps_the_role_it_is_of(tmp_path: Path) -> None:
+    """A cornerback has the defender's card and page; without PFF's tables there are no positions."""
+    helpers = position_kind_helpers("college_", '{ REC: "Receiver", DEF: "Defender" }')
+    script = f"""{helpers}async {template_functions("availableRole", "cardSql")}
+let source = "pff";
+const positionSource = () => source, hasStatCards = () => Boolean(source), hasMainCard = role => role !== "TEAM";
+let rows = [{{ role: "REC", position: "TE" }}], asked = "";
+const snapshotRows = async sql => {{ asked = sql; return rows; }};
+const open = (role, season) => availableRole({{ role, player: "1", season }});
+const local = [await open("REC", 2024), await open("REC", 2010), await open("QB", 2024)];
+await open("PCB", 2024);
+local.push(asked.includes("role = 'DEF'") && asked.includes("gold.college_player_season_card"));
+const sql = cardSql({{ role: "PCB", season: 2024, player: "1" }});
+rows = [{{ role: "DEF", position: null }}];
+local.push(await open("PCB", 2024), Object.keys(CARD_KINDS), mainCardTable("QB"));
+source = undefined; rows = [];
+console.log(JSON.stringify([local, sql, [await open("PTE", 2024), roleFilter("REC"), mainCardTable("REC")]]));"""
+    local, sql, public = run_script(script, tmp_path)
+    assert local == [
+        "PTE",
+        "REC",  # PFF's college reports start in 2014
+        "QB",
+        True,
+        "DEF",
+        ["PWR", "PTE", "REC", "PED", "PDI", "PLB", "PCB", "PS", "DEF", "TEAM"],
+        "gold.college_player_season_card",
+    ]
+    assert "s.role = 'DEF'" in sql and "c.pff_position = 'CB'" in sql
+    assert "gold.college_card_statistics" in sql and "gold.college_stat_catalogue" in sql
+    assert public == ["REC", "role = 'REC'", "gold.college_player_season_card"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

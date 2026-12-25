@@ -49,6 +49,10 @@ def snapshot(tmp_path: Path) -> tuple[Manifest, Path]:
         table(source, "bronze.pff_college_passing_summary", "SELECT 90 AS grade"),
         table(source, "bronze.cfb_player_games", "SELECT 1 AS game_id"),
         table(source, "gold.college_player_season", "SELECT 1 AS season"),
+        table(source, "silver.college_pff_players", "SELECT 1 AS season"),
+        table(source, "gold.college_player_stat_card", "SELECT 'pff_x' AS stat"),
+        table(source, "gold.college_team_stat_card", "SELECT 'pff_x' AS stat"),
+        table(source, "gold.college_stat_catalogue", "SELECT 'pff_x' AS stat"),
     ]
     manifest = Manifest(
         built="2026-12-22T00:00:00-05:00",
