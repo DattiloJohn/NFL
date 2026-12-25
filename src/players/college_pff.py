@@ -54,6 +54,10 @@ ROSTER_REPORTS: Final[tuple[str, ...]] = (
     "punting_summary",
 )
 """The reports that together name every player PFF has."""
+DEFENSE_SNAPS: Final[str] = "pff_defense_summary__snap_counts_defense"
+SNAPS_PER_GAME: Final[int] = 10
+"""Defensive snaps per game a defender needs, besides the main card's minimum, to be ranked on PFF's
+statistics: one tackle in half the games is enough for that one, and makes a rate of a snap or two."""
 TEAMS: Final[str] = "silver.college_pff_teams"
 PLAYERS: Final[str] = "silver.college_pff_players"
 COLLEGE_PFF: Final[PffLeague] = PffLeague(
@@ -63,14 +67,19 @@ COLLEGE_PFF: Final[PffLeague] = PffLeague(
     "AND ids.pff_id = CAST(stats.player_id AS VARCHAR)",
     teams=f"SELECT franchise_id AS team_id, team FROM {TEAMS}",
     roles={"WR": "REC", "TE": "REC", "DL": "DEF", "LB": "DEF", "DB": "DEF"},
+    uncharted=(
+        (r"first_downs", 2014, 2014),  # on 0.5% of the pass attempts; 35% in every later season
+        (r"^pff_punting_summary__", 2014, 2015),  # a third of the usual number of punts
+        (r"^pff_receiving_scheme__", 2015, 2017),  # man or zone known on 3-4% of the targets
+    ),
 )
 
 
 NICKNAMES: Final[Path] = PROJECT_ROOT / "data/raw/pff/college_nicknames.json"
 """ESPN's athlete id -> PFF's player id of regulars the two sources name differently or list twice.
 
-Paired on school, season and the same yards (2026-12-24). A local file, as PFF's ids stay out of git;
-without it those players have no PFF statistics.
+Paired on school, season, name and the same yards, kicks or tackles (2026-12-24). A local file, as
+PFF's ids stay out of git; without it those players have no PFF statistics.
 """
 
 
@@ -108,9 +117,10 @@ def _rosters(reports: Sequence[str]) -> SqlText:
 
 
 _LISTED: Final[SqlText] = f"""
-    SELECT season, player_id, CAST(team AS BIGINT) AS team, {name_key("max(player_name)")} AS name,
-           {first_and_last("max(player_name)")} AS short_name
-    FROM silver.college_player_game WHERE is_fbs GROUP BY season, player_id, team"""
+    SELECT DISTINCT season, player_id, CAST(team AS BIGINT) AS team, {name_key("player_name")} AS name,
+           {first_and_last("player_name")} AS short_name
+    FROM silver.college_player_game WHERE is_fbs"""
+"""Each FBS player's names: ESPN can spell one differently from game to game."""
 
 
 def teams_select(reports: Sequence[str]) -> SqlText:
@@ -136,8 +146,8 @@ def players_select(reports: Sequence[str], nicknames: Mapping[str, str]) -> SqlT
 
     The PFF id nflverse lists decides for those who reached the NFL (it is the same in college), then
     ``nicknames``; the others match on season, school and name, without ESPN's middle names if
-    need be. Two players who could be the same one, and a player whose PFF id would change between
-    seasons, are left out.
+    need be. Two players who could be the same one are left out. Where a player's PFF id would change
+    between seasons, only the seasons of one count: the first two sources' id, else the most frequent.
     """
     by_hand = "".join(
         f" UNION ALL SELECT {sql_string_literal(athlete)}, {sql_string_literal(pff)}"
@@ -166,9 +176,15 @@ def players_select(reports: Sequence[str], nicknames: Mapping[str, str]) -> SqlT
             SELECT * FROM best
             QUALIFY count(*) OVER (PARTITION BY season, player_id) = 1
                 AND count(*) OVER (PARTITION BY season, pff_id) = 1
+        ), usual AS (
+            SELECT player_id, pff_id FROM one_to_one GROUP BY player_id, pff_id
+            QUALIFY rank() OVER (PARTITION BY player_id ORDER BY min(doubt) > 0, count(*) DESC) = 1
+        ), chosen AS (
+            SELECT player_id, min(pff_id) AS pff_id FROM usual GROUP BY player_id
+            HAVING count(*) = 1
         )
         SELECT season, player_id, pff_id, pff_position FROM one_to_one
-        QUALIFY min(pff_id) OVER (PARTITION BY player_id) = max(pff_id) OVER (PARTITION BY player_id)
+        JOIN chosen USING (player_id, pff_id)
         ORDER BY season, player_id"""
 
 
@@ -234,14 +250,21 @@ def build_college_stat_cards(connection: duckdb.DuckDBPyConnection) -> None:
     player_card, team_card = "gold.college_player_stat_card", "gold.college_team_stat_card"
     main_card = "gold.college_player_season_card"
     start_long_cards(connection)
-    spec = catalogue_of(connection, load_pff(connection, COLLEGE_PFF))
+    spec = catalogue_of(connection, load_pff(connection, COLLEGE_PFF), COLLEGE_PFF)
     connection.register("_spec", spec)
+    ranked_players = f"""
+        SELECT c.season, c.player_id, c.player_name, c.team, c.role, c.games, c.pff_position,
+               c.qualified AND (c.role <> 'DEF' OR coalesce(s.value, 0) >= {SNAPS_PER_GAME} * c.games)
+                   AS qualified
+        FROM (SELECT DISTINCT season, player_id, player_name, team, role, games, qualified, pff_position
+              FROM {main_card}) AS c
+        LEFT JOIN (SELECT season, key, value FROM _long WHERE stat = '{DEFENSE_SNAPS}') AS s
+          ON s.season = c.season AND s.key = c.player_id"""
     players = f"""
         SELECT l.season, l.key AS player_id, p.player_name, p.team, p.role, p.games, p.qualified,
                l.stat_group, l.stat, l.value, s.direction, p.pff_position
         FROM _long AS l
-        JOIN (SELECT DISTINCT season, player_id, player_name, team, role, games, qualified, pff_position
-              FROM {main_card}) AS p ON p.season = l.season AND p.player_id = l.key
+        JOIN ({ranked_players}) AS p ON p.season = l.season AND p.player_id = l.key
         JOIN _spec AS s ON s.role = p.role AND s.stat_group = l.stat_group AND s.stat = l.stat
         WHERE l.scope = 'P' AND (p.qualified OR l.stat_group = 'pff_summary')"""
     teams = """

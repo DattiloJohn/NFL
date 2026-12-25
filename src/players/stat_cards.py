@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Final
 
 import duckdb
@@ -27,7 +27,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from dashboards.pff_definitions import pff_parts
-from src.core.sql_helpers import SqlText, sql_in_list, table_exists
+from src.core.sql_helpers import SqlText, sql_in_list, sql_string_literal, table_exists
 from src.core.teams import franchise_sql
 from src.players.stat_sources import stat_source
 from src.warehouse.corrections import corrected_player_stats_sql
@@ -117,6 +117,8 @@ class PffLeague(BaseModel):
     """The query mapping PFF's ``team_id`` to the card's ``team``."""
     roles: Mapping[str, str] = {}
     """The card's role for one of :class:`PffSource`, where it has another."""
+    uncharted: tuple[tuple[str, int, int], ...] = ()
+    """Seasons PFF charted partly or not at all: (pattern of the statistics' names, first, last)."""
 
 
 def _pff(table: str, group: str, title: str, roles: tuple[str, ...], **extra: object) -> PffSource:
@@ -219,12 +221,11 @@ _GIVEN_UP: Final[frozenset[str]] = frozenset(
 _KICKS: Final[Mapping[str, str]] = {
     "punting_summary": "punt", "punting": "punt", "kicking_summary": "kickoff", "kickoffs": "kickoff",
 }  # fmt: skip
-# PFF charted the zone and gap split partly or not at all in these seasons.
-UNCHARTED: Final[tuple[tuple[str, int, int], ...]] = (
-    ("pff_rushing_summary__zone_attempts", 2007, 2013),
-    ("pff_rushing_summary__gap_attempts", 2007, 2013),
-)
 _RATE: Final[re.Pattern[str]] = re.compile(r"(^|_)(rate|percent|percentage|pct|share)(_|$)")
+_PASSER_RATING: Final[re.Pattern[str]] = re.compile(
+    r"(.*?)(targeted_qb_rating|qb_rating_against|qb_rating)"
+)
+"""PFF's passer ratings, by the split in front (``man_``, ``short_`` or none)."""
 _NUMERIC: Final[re.Pattern[str]] = re.compile(
     r"^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|DOUBLE|FLOAT|DECIMAL)"
 )
@@ -233,7 +234,7 @@ _NUMERIC: Final[re.Pattern[str]] = re.compile(
 _GRADE: Final[re.Pattern[str]] = re.compile(r"(^|_)grades?(_|$)")
 _NEUTRAL: Final[re.Pattern[str]] = re.compile(
     r"snaps?(_|$)(?!per)|(^|_)(attempts|att|targets|dropbacks|routes|pass_plays|run_plays)$|depth|adot|"
-    r"air_yards|time_to|_share|_diff$|scrambles|spikes|thrown_away|aimed|alignment|(pass|run)_rate|is_pass_oe|"
+    r"air_yards|time_to|(^|_)ttt(_|$)|_share|_diff$|scrambles|spikes|thrown_away|aimed|alignment|(pass|run)_rate|is_pass_oe|"
     r"(^|_)(slot|wide|inline|route|pass_block|man|zone|blitz|play_action|screen)_(rate|percent|pct)|"
     r"attempts_with_|total_hangtime"
 )
@@ -263,37 +264,37 @@ _DEFENSE_HIGHER: Final[re.Pattern[str]] = re.compile(
 _DEFENSE_COVERAGE: Final[re.Pattern[str]] = re.compile(
     r"reception|yards|first_down|touchdown|receiving_td|longest|catch_rate|complet|points|success|conversion|epa"
 )
-_PUNT_LOWER: Final[re.Pattern[str]] = re.compile(r"touchback|return|block")
-_KICKOFF_LOWER: Final[re.Pattern[str]] = re.compile(r"return|out_of_bounds")
+_Rules = tuple[tuple[str, re.Pattern[str]], ...]
+_KICK_RULES: Final[Mapping[str, _Rules]] = {
+    "punt": (
+        ("neutral", re.compile(r"^(total_net_)?yards$")),  # how often they punt
+        ("higher", re.compile(r"^(downeds|fair_catches)$")),
+        ("lower", re.compile(r"touchback|return|block")),
+    ),
+    "kickoff": (("lower", re.compile(r"return|out_of_bounds")),),
+}
+_DEFENSE_RULES: Final[_Rules] = (
+    ("lower", _DEFENSE_LOWER),
+    ("neutral", _NEUTRAL),
+    ("higher", _DEFENSE_HIGHER),
+    ("lower", _DEFENSE_COVERAGE),
+)
+_OFFENSE_RULES: Final[_Rules] = (("neutral", _NEUTRAL), ("lower", _LOWER), ("higher", _HIGHER))
 
 
 def stat_direction(measure: str, *, defense: bool = False, kick: str = "") -> str:
-    """``higher``, ``lower`` or ``neutral`` for one measure, read from its name.
+    """``higher``, ``lower`` or ``neutral`` for one measure: the first rule its name fits.
 
     ``kick`` is ``punt`` or ``kickoff``, where what the other side does with the ball counts against.
     """
+    rules: _Rules = (
+        ("higher", _GRADE),
+        ("neutral", re.compile("declined")),
+        *_KICK_RULES.get(kick, ()),
+        *(_DEFENSE_RULES if defense else _OFFENSE_RULES),
+    )
     name = measure.lower()
-    if _GRADE.search(name):
-        return "higher"
-    if "declined" in name:
-        return "neutral"
-    if (kick == "punt" and _PUNT_LOWER.search(name)) or (
-        kick == "kickoff" and _KICKOFF_LOWER.search(name)
-    ):
-        return "lower"
-    if defense:
-        if _DEFENSE_LOWER.search(name):
-            return "lower"
-        if _NEUTRAL.search(name):
-            return "neutral"
-        if _DEFENSE_HIGHER.search(name):
-            return "higher"
-        return "lower" if _DEFENSE_COVERAGE.search(name) else "neutral"
-    if _NEUTRAL.search(name):
-        return "neutral"
-    if _LOWER.search(name):
-        return "lower"
-    return "higher" if _HIGHER.search(name) else "neutral"
+    return next((direction for direction, pattern in rules if pattern.search(name)), "neutral")
 
 
 def stat_format(column: str, whole: bool, largest: float) -> tuple[str, float]:
@@ -758,6 +759,10 @@ def _nfl_pff(franchises: SqlText) -> PffLeague:
         rows="stats.span = 'REG'",
         players=f"{_PFF_IDS} ON ids.pff_id = CAST(stats.player_id AS VARCHAR)",
         teams=franchises,
+        uncharted=(
+            (r"^pff_rushing_summary__(zone|gap)_attempts$", 2007, 2013),
+            (r"contested", 2015, 2015),  # ten in the whole league
+        ),
     )
 
 
@@ -794,6 +799,15 @@ def _combined(column: str) -> str:
     return f'CASE WHEN count(*) = 1 THEN any_value(stats."{column}") ELSE {both} END AS "{column}"'
 
 
+def _chosen(column: str, held: Collection[str]) -> SqlText:
+    """A column of ``stats``; a passer rating is empty, not PFF's 0.0, without a throw to rate."""
+    if rating := _PASSER_RATING.fullmatch(column):
+        for throws in ("targets", "attempts"):
+            if (count := f"{rating[1]}{throws}") in held:
+                return f'CASE WHEN stats."{count}" > 0 THEN stats."{column}" END AS "{column}"'
+    return f'stats."{column}"'
+
+
 def _load_pff_table(
     connection: duckdb.DuckDBPyConnection,
     source: PffSource,
@@ -822,7 +836,7 @@ def _load_pff_table(
         prefix = f"pff_{source.table}__" + (f"{split}_" if split else "")
         names = {column: prefix + column for column in columns}
         where = league.rows + (f" AND stats.{source.pivot} = '{split}'" if split else "")
-        selected = ", ".join(_combined(c) if source.pivot else f'stats."{c}"' for c in columns)
+        selected = ", ".join(_combined(c) if source.pivot else _chosen(c, held) for c in columns)
         group_by = " GROUP BY ALL" if source.pivot else ""
         _load(
             connection, scope, source.group,
@@ -944,7 +958,9 @@ def _players_sql(minimums: Mapping[Any, tuple[str, float]], snaps: bool) -> SqlT
     """
 
 
-def _drop_uncharted(connection: duckdb.DuckDBPyConnection) -> None:
+def _drop_uncharted(
+    connection: duckdb.DuckDBPyConnection, uncharted: tuple[tuple[str, int, int], ...]
+) -> None:
     """Remove the seasons a statistic was not charted: nobody, or hardly anybody, has a value."""
     connection.execute(f"""
         CREATE OR REPLACE TEMP TABLE _uncharted AS
@@ -964,9 +980,10 @@ def _drop_uncharted(connection: duckdb.DuckDBPyConnection) -> None:
         "(SELECT (scope, stat_group, stat, season) FROM _uncharted)"
     )
     connection.execute("DROP TABLE _uncharted")
-    for stat, first, last in UNCHARTED:
+    for pattern, first, last in uncharted:
         connection.execute(
-            f"DELETE FROM _long WHERE stat = '{stat}' AND season BETWEEN {first} AND {last}"
+            f"DELETE FROM _long WHERE regexp_matches(stat, {sql_string_literal(pattern)}) "
+            f"AND season BETWEEN {first} AND {last}"
         )
 
 
@@ -1089,10 +1106,10 @@ def start_long_cards(connection: duckdb.DuckDBPyConnection) -> None:
 
 
 def catalogue_of(
-    connection: duckdb.DuckDBPyConnection, statistics: list[Statistic]
+    connection: duckdb.DuckDBPyConnection, statistics: list[Statistic], league: PffLeague
 ) -> pd.DataFrame:
     """The loaded ``statistics`` in card order with their formats, uncharted seasons taken out."""
-    _drop_uncharted(connection)
+    _drop_uncharted(connection, league.uncharted)
     spec = pd.DataFrame([entry.model_dump() for entry in statistics])
     spec["sort_order"] = range(len(spec))
     spec["scope"] = ["T" if role == "TEAM" else "P" for role in spec["role"]]
@@ -1118,8 +1135,8 @@ def build_stat_cards(
     if not _has(connection, "bronze.nfl_player_week_stats"):
         return
     start_long_cards(connection)
-    statistics = _load_box(connection) + load_pff(connection, _nfl_pff(franchises))
-    spec = catalogue_of(connection, statistics)
+    league = _nfl_pff(franchises)
+    spec = catalogue_of(connection, _load_box(connection) + load_pff(connection, league), league)
     connection.register("_spec", spec)
     connection.execute(
         f"CREATE OR REPLACE TEMP TABLE _players AS {_players_sql(minimums, _has(connection, 'bronze.nfl_snap_counts'))}"

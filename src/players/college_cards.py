@@ -224,13 +224,14 @@ def player_season_card_select() -> SqlText:
     A quarterback threw at least twice a game and on a tenth of his plays (an option quarterback runs
     more than he throws), or more often than he ran and caught; the others go by carries against
     catches. Fewer than ten plays and one a game give no role on offense.
-    A kicker, a punter or a player with a role on offense is a defender too from ten defensive plays.
-    ``pff_position`` is PFF's position where it is one of the role's, and ``pff_percentile`` the rank
+    Who also ran, caught, threw, kicked or punted is a defender only from ten defensive plays.
+    ``pff_position`` is PFF's position where it is one of the role's (WR for a defender who also catches), and ``pff_percentile`` the rank
     within it (paid data: neither column is hosted).
     """
     card = """
         SELECT long.*, catalogue.* EXCLUDE (role, stat),
                CASE WHEN role = 'REC' AND pff.pff_position IN ('WR', 'TE') THEN pff.pff_position
+                    WHEN role = 'REC' AND pff.pff_position IN ('ED', 'DI', 'LB', 'CB', 'S') THEN 'WR'
                     WHEN role = 'DEF' AND pff.pff_position IN ('ED', 'DI', 'LB', 'CB', 'S')
                     THEN pff.pff_position END AS pff_position
         FROM long JOIN _college_catalogue AS catalogue USING (role, stat)
@@ -264,7 +265,7 @@ def player_season_card_select() -> SqlText:
                         WHEN attempts > carries + receptions THEN 'QB'
                         WHEN carries > receptions THEN 'RB' ELSE 'REC' END,
                    CASE WHEN season >= {DEFENSE_FIRST_SEASON} AND defended > 0
-                             AND (defended >= 10 OR (plays < games AND kicks + punts = 0)) THEN 'DEF' END,
+                             AND (defended >= 10 OR plays + kicks + punts = 0) THEN 'DEF' END,
                    CASE WHEN kicks > 0 THEN 'K' END, CASE WHEN punts > 0 THEN 'P' END
                    ], lambda role: role IS NOT NULL)) AS role
             FROM (

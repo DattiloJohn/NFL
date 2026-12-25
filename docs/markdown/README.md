@@ -228,8 +228,9 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   share (139 teams, one to one); the build fails if an FBS team of a season PFF has stays without one.
 * `silver.college_pff_players` gives an ESPN player-season its PFF id and PFF position. nflverse's PFF id decides for
   those who reached the NFL, then a hand list of players the sources name differently (`data/raw/pff/college_nicknames.json`, local as it holds PFF ids), then season, school
-  and name. Two possible matches, or an id that would change between seasons, are left out. Of the qualified seasons
-  99-100% match (kickers 98%; checked 2026-12-24).
+  and any spelling of the name. Two possible matches are left out. Where the id would change between seasons, only the
+  seasons of the usual one count. Of the qualified seasons 99.7-100% match (kickers 98.8%, as PFF has no
+  field goals before 2016; checked 2026-12-24).
 * No scheduled job refreshes PFF's college reports: run `python3 -m src.pff.api_load --college` (§1), then the warehouse.
 
 ## 6. Gold
@@ -247,8 +248,9 @@ against FBS players of the role or FBS teams:
   `gold.college_player_season` it is the NFL id.
 * A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
   together), DEF (from 2024, all defenders together), K and P. One player can have several; kickers, punters
-  and players with a role on offense are defenders too only from ten defensive plays.
-* `pff_position` is PFF's position where it is one of the role's (WR or TE for REC; ED, DI, LB, CB or S for DEF) and
+  and anyone who ran, caught or threw are defenders too only from ten defensive plays.
+* `pff_position` is PFF's position where it is one of the role's (WR or TE for REC, and WR for a defender who also
+  catches, as Travis Hunter; ED, DI, LB, CB or S for DEF) and
   `pff_percentile` the rank within it. Both are paid data and never hosted, so the public page keeps REC and DEF.
 * Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
   for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
@@ -262,6 +264,14 @@ are the college card's, so the ranking is among FBS players. Players below the m
 only; the splits would double the table. For teams PFF has pass blocking and run direction alone. PFF has defenders
 from 2014, but the cards start them in 2024, with ESPN's box scores. None of these tables, nor
 `silver.college_pff_*`, is ever hosted (`LOCAL_TABLES` in `dashboards/build_hosted_site.py`).
+
+* **Seasons PFF charted partly are left out** (`uncharted` of `COLLEGE_PFF`): first downs in 2014 (0.5% of the pass
+  attempts, 35% in later seasons), punting in 2014-2015 (a third of the punts) and receiving against man and zone in
+  2015-2017 (3-4% of the targets). Field goals and returns start in 2016.
+  The NFL's cards leave out contested targets in 2015 (ten in the league); 2016 has about a quarter of the usual.
+* **A passer rating is NULL without a target or an attempt**, in the NFL's tables as well; PFF writes 0.0.
+* A defender is ranked on PFF's statistics only from 10 defensive snaps a game besides the card's minimum
+  (`SNAPS_PER_GAME`); below it the values stay, without the qualified mark.
 
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.

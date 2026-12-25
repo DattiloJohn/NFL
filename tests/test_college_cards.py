@@ -241,13 +241,15 @@ def test_a_position_counts_only_where_it_fits_the_role(
         f"FROM ({player_season_card_select()}) WHERE season = 2024 AND role IN ('REC', 'DEF') "
         "ORDER BY role"
     ).fetchall()
-    assert positions == [("DEF", "CB", True), ("REC", None, False)]
+    # PFF names one position, so a defender who also catches is a receiver by what he did
+    assert positions == [("DEF", "CB", True), ("REC", "WR", True)]
 
 
 def test_a_kicker_with_a_tackle_is_no_defender_and_team_is_no_player(
     connection: duckdb.DuckDBPyConnection,
 ) -> None:
     line(connection, (2024, 2), PUNTER, "defensive", {"totalTackles": "2"})
+    line(connection, (2024, 2), CATCHER, "defensive", {"totalTackles": "9"})
     for athlete, name in ((21, "- Team"), (22, "Team"), (23, None), (24, "Teamer")):
         line(connection, (2024, 2), athlete, "defensive", {"totalTackles": "2"})
         connection.execute(

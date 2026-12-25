@@ -10,6 +10,7 @@ import pytest
 
 from src.players import college_pff
 from src.players.college_pff import (
+    PLAYERS,
     ROSTER_REPORTS,
     TEAMS,
     build_college_pff_links,
@@ -110,12 +111,24 @@ def test_a_nickname_is_matched_by_the_local_list(
     assert matched(connection)["7"] == "107"
 
 
-def test_a_player_whose_pff_id_would_change_is_left_out(
+def test_a_pff_id_that_changes_keeps_the_usual_one_or_none(
     connection: duckdb.DuckDBPyConnection,
 ) -> None:
     add_espn(connection, "4", "Di Dorn", 20, 2025)
     add_pff(connection, 999, "Di Dorn", 8, "S", 2025)
-    assert "4" not in matched(connection)
+    assert "4" not in matched(connection)  # one season each
+    add_espn(connection, "4", "Di Dorn", 20, 2026)
+    add_pff(connection, 999, "Di Dorn", 8, "S", 2026)
+    assert matched(connection)["4"] == "999"
+    seasons = connection.execute(f"SELECT season FROM {PLAYERS} WHERE player_id = '4' ORDER BY 1")
+    assert seasons.fetchall() == [(2025,), (2026,)]
+
+
+def test_a_name_spelt_two_ways_matches_by_either(connection: duckdb.DuckDBPyConnection) -> None:
+    add_espn(connection, "7", "Issa Oak", 10)
+    add_espn(connection, "7", "Yilanan Oak", 10)
+    add_pff(connection, 107, "Issa Oak", 7)
+    assert matched(connection)["7"] == "107"
 
 
 def test_without_pff_the_links_are_empty_and_no_card_is_built(
@@ -156,3 +169,47 @@ def test_the_cards_rank_the_main_cards_players_within_role_and_position(
     assert connection.execute(
         "SELECT role, stat, source FROM gold.college_stat_catalogue"
     ).fetchall() == [("REC", "pff_offense_summary__grades_offense", "PFF (pff.com)")]
+
+
+def test_thin_seasons_empty_ratings_and_a_defender_of_a_few_snaps(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    add_espn(connection, "2", "Bo Brown", 10, 2014)
+    add_pff(connection, 102, "Bo Brown", 7, "WR", 2014)
+    matched(connection)
+    connection.execute("ALTER TABLE bronze.pff_college_defense_summary ADD snap_counts_defense INT")
+    connection.execute(
+        "INSERT INTO bronze.pff_college_defense_summary (season, player_id, franchise_id, "
+        "snap_counts_defense) VALUES (2024, 104, 8, 400), (2024, 101, 7, 20)"
+    )
+    connection.execute(
+        "CREATE TABLE bronze.pff_college_receiving_summary AS SELECT * FROM (VALUES "
+        "(2014, 102, 7, 9, 3, 90.0), (2024, 102, 7, 8, 4, 80.0), (2024, 103, 8, 0, 0, 0.0)) "
+        "t(season, player_id, franchise_id, targets, first_downs, targeted_qb_rating)"
+    )
+    connection.execute(
+        "CREATE TABLE gold.college_player_season_card AS SELECT *, 12 AS games, 'x' AS stat FROM "
+        "(VALUES (2014, '2', 'Bo', 'A', 'REC', true, 'WR'), (2024, '2', 'Bo', 'A', 'REC', true, 'WR'), "
+        "(2024, '3', 'Cy', 'B', 'REC', true, 'TE'), (2024, '4', 'Di', 'B', 'DEF', true, 'CB'), "
+        "(2024, '1', 'Al', 'A', 'DEF', true, 'CB')) "
+        "t(season, player_id, player_name, team, role, qualified, pff_position)"
+    )
+    connection.execute(
+        "CREATE TABLE gold.college_team_season AS SELECT 2024 AS season, '10' AS team, 'A' AS team_name, "
+        "'A' AS abbreviation, 1 AS wins, 0 AS losses, 0 AS ties"
+    )
+    build_college_stat_cards(connection)
+
+    def held(statistic: str) -> list[tuple[object, ...]]:
+        return connection.execute(
+            "SELECT season, player_id, qualified FROM gold.college_player_stat_card "
+            f"WHERE stat = 'pff_{statistic}' ORDER BY 1, 2"
+        ).fetchall()
+
+    assert held("receiving_summary__targets")[0] == (2014, "2", True)
+    assert [row[:2] for row in held("receiving_summary__first_downs")] == [(2024, "2"), (2024, "3")]
+    assert [row[:2] for row in held("receiving_summary__targeted_qb_rating")] == [
+        (2014, "2"),
+        (2024, "2"),
+    ]
+    assert held("defense_summary__snap_counts_defense") == [(2024, "1", False), (2024, "4", True)]

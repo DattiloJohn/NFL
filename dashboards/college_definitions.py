@@ -111,7 +111,7 @@ _CARD: Final[Mapping[str, str]] = {
     "section": "Heading the card groups the row under.",
     "sort_order": "Position of the row on the card.",
     "value": "The statistic's value.",
-    "qualified": "Whether the row counts in the ranking: a player by his role's minimum per team game, a team always.",
+    "qualified": "Whether the row counts in the ranking: a player by his role's minimum per team game (a defender also needs 10 defensive snaps a game), a team always.",
     "pool_size": "How many qualified players of the season and role (or teams) the value is ranked against.",
     "percentile": "Rank against the qualified, 1 to 100 (100 is best; for neutral statistics, highest).",
 }
@@ -300,7 +300,7 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "player_name": "Player name, as ESPN last listed it that season.",
         "team": "The FBS college or colleges he played for that season.",
         "games": "Games with a line in a box score.",
-        "pff_position": "PFF: the season's position where it is one of the role's: WR or TE for REC; ED (edge), DI (interior line), LB (off-ball), CB or S for DEF. Empty before 2014 and for players not matched.",
+        "pff_position": "PFF: the season's position where it is one of the role's: WR or TE for REC (WR for a defender who also catches); ED (edge), DI (interior line), LB (off-ball), CB or S for DEF. Empty before 2014 and for players not matched.",
         "pff_percentile": "PFF: as percentile, against the qualified of the same season and pff_position.",
     },
     "silver.college_pff_teams": {
