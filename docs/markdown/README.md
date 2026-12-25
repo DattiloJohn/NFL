@@ -738,7 +738,8 @@ without signing in**, and it has no "Ask AI" box. It does not host the betting p
 **No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
 `stat` starts with `pff_`, or those statistics on Stat stability (41 of 158 tables, 524 MB, on
-2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. The raw college files
+2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. It sends only the files
+whose bytes changed and copies the rest inside the bucket from the live version. The raw college files
 (`bronze.cfb_*`) stay out as well: of the college data, only `silver.college_players` and
 `gold.college_player_season` are public. A warehouse
 copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
