@@ -8,7 +8,8 @@ project's module of the same name.
 
 Each upload goes into its own folder, ``nfl_analysis_parquet/v<12 hex>/`` (a hash of the files'
 names, sizes and times), and the page is sent last with its embedded folder pointing there, so a
-file is never replaced in place. After the upload every version folder is deleted except the new one
+file is never replaced in place. Only files whose bytes changed are sent: the others are copied inside
+the bucket from the version the page reads now. After the upload every version folder is deleted except the new one
 and the one the page read until now, so a tab left open across one update still finds its files
 (``--keep-old`` deletes nothing).
 The R2 keys come from the environment or, failing that, the macOS Keychain (service
@@ -191,10 +192,24 @@ def rclone_environment(environment: Mapping[str, str]) -> dict[str, str]:
 
 
 def rclone_commands(
-    plan: UploadPlan, bucket: str, directory: Path, files_from: Path, page: Path
+    plan: UploadPlan,
+    bucket: str,
+    directory: Path,
+    files_from: Path,
+    page: Path,
+    previous: str | None = None,
 ) -> list[list[str]]:
-    """The two ``rclone`` commands, in order: the Parquet files from a list, then ``page``."""
+    """The two ``rclone`` commands, in order: the Parquet files from a list, then ``page``.
+
+    ``previous`` is the version the live page reads: a file whose bytes it already holds is copied
+    inside the bucket, not sent again (rclone compares checksums, and sends a file it cannot compare).
+    """
     remote = f":s3:{bucket}"
+    reuse = (
+        ["--copy-dest", f"{remote}/{plan.folder}/v{previous}"]
+        if previous and previous != plan.version
+        else []
+    )
     return [
         [
             "rclone",
@@ -205,6 +220,7 @@ def rclone_commands(
             str(files_from),
             "--s3-upload-concurrency",
             "4",
+            *reuse,
         ],
         ["rclone", "copyto", str(page), f"{remote}/{PAGE.name}"],
     ]
@@ -216,8 +232,11 @@ def upload(
     directory: Path,
     environment: Mapping[str, str],
     last_checked: str | None = None,
+    previous: str | None = None,
 ) -> None:
     """Send the plan with ``rclone``: the Parquet files first, then the page.
+
+    Files unchanged since the version ``previous`` are copied inside the bucket, not sent.
 
     Raises:
         RuntimeError: If ``rclone`` is not installed.
@@ -239,7 +258,7 @@ def upload(
             encoding="utf-8",
         )
         page.write_text(page_html, encoding="utf-8")
-        for command in rclone_commands(plan, bucket, directory, listing, page):
+        for command in rclone_commands(plan, bucket, directory, listing, page, previous):
             logger.info("running: %s", " ".join(command))
             subprocess.run(command, env=env, check=True)
 
@@ -309,7 +328,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     environment = r2_environment(os.environ)
     previous = live_version(bucket, environment)  # read before the new page replaces it
     checked = time_label(datetime.datetime.now(datetime.UTC)) if arguments.checked else None
-    upload(plan, bucket, site.HOSTED_DIRECTORY, environment, checked)
+    upload(plan, bucket, site.HOSTED_DIRECTORY, environment, checked, previous)
     print(f"Uploaded v{plan.version}.")
     if not arguments.keep_old:
         deleted = prune(plan, bucket, environment, previous)

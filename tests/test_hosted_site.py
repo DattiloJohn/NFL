@@ -145,7 +145,8 @@ def test_the_folder_the_old_page_reads_survives_the_upload(monkeypatch: pytest.M
 
     def upload(*arguments: Any) -> None:
         calls.append(("upload",))
-        labels.append(arguments[-1])
+        labels.append(arguments[-2])
+        assert arguments[-1] == "1" * 12  # unchanged files are copied from the live version
 
     monkeypatch.setattr(hosted, "upload", upload)
     monkeypatch.setattr(hosted, "time_label", lambda moment: "now")
