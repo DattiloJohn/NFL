@@ -12,14 +12,14 @@ const CARD_ROLES = OWN ? { QB: "Quarterback", RB: "Running back", REC: "Receiver
 const CARD_TABLES = ["player_season_card", "card_statistics", "team_season_card", "team_season"].map(name => `gold.${OWN}${name}`);
 // defenders, kickers and punters have no main card and no player page: their cards are the long tables' statistics
 const MORE_ROLES = OWN ? {} : { DL: "Defensive lineman", LB: "Linebacker", DB: "Defensive back", K: "Kicker", P: "Punter" };
-// The defensive positions, ranked among themselves: PFF's here, and on the public site, which has no pff_ columns, those of
+// The defensive positions, ranked among themselves: PFF's here, and where there are no pff_ columns (the public NFL pages), those of
 // Next Gen Stats and nflverse. They take the place of DL, LB and DB, which keep only the defenders without one.
 // base: the role whose catalogue, headline and qualifying minimum the kind shares
 const POSITION_KINDS = { ...(OWN ? { PWR: { name: "Wide receiver", position: "WR", base: "REC" }, PTE: { name: "Tight end", position: "TE", base: "REC" } } : {}),
   PED: { name: "Edge rusher", position: "ED", base: OWN ? "DEF" : "DL" }, PDI: { name: "Interior lineman", position: "DI", base: OWN ? "DEF" : "DL" },
   PLB: { name: "Off-ball linebacker", position: "LB", base: OWN ? "DEF" : "LB" }, PCB: { name: "Cornerback", position: "CB", base: OWN ? "DEF" : "DB" },
   PS: { name: "Safety", position: "S", base: OWN ? "DEF" : "DB" } };
-const COLLEGE_POSITIONS_START = { REC: 2014, DEF: 2024 };   // by role; the college positions are PFF's, on this computer only
+const COLLEGE_POSITIONS_START = { REC: 2014, DEF: 2024 };   // by role; the college positions are PFF's
 const POSITION_SOURCES = { pff: { start: 2006, without: "no PFF position" }, detail: { start: 2024, without: "general" } };
 /** Where the positions come from: the start of the columns' names, or undefined without any. */
 const positionSource = () => hasStatCards() ? Object.keys(POSITION_SOURCES).find(s => columnNames(STAT_TABLES[0]).includes(`${s}_position`)) : undefined;
@@ -47,7 +47,7 @@ const view = { role: "QB", season: null, player: null, panel: "grid", stat: "", 
   other: null };   // the player or team shown side by side with the chosen one
 
 // ---- statistic sets: the main card (gold.*_season_card), and every other statistic in the long tables (gold.*_stat_card)
-const STAT_TABLES = ["player_stat_card", "team_stat_card", "stat_catalogue"].map(name => `gold.${OWN}${name}`);   // college's are all PFF's: local only
+const STAT_TABLES = ["player_stat_card", "team_stat_card", "stat_catalogue"].map(name => `gold.${OWN}${name}`);   // college's are all PFF's
 const hasStatCards = () => STAT_TABLES.every(t => TABLES.has(t));
 const hasPlayerPage = role => Object.hasOwn(CARD_ROLES, baseRole(role));
 const hasMainCard = role => hasPlayerPage(role) || role === "TEAM";

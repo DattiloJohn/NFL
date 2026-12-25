@@ -1,4 +1,4 @@
-"""PFF's college season reports (paid data, local only) on ESPN's college players and teams.
+"""PFF's college season reports (paid data; only the card tables are hosted) on ESPN's college players and teams.
 
 ``silver.college_pff_teams``      PFF's franchise id -> ESPN's team id.
 ``silver.college_pff_players``    one row per (season, ESPN player) with his PFF id and position.

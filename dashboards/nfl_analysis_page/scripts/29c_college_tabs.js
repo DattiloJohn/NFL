@@ -1,6 +1,6 @@
 /* What only College shows in the tabs of 29a_cards_and_games.js: its lists of players, game log, games and standings.
    The figures are ESPN's box scores from 2008, bowls and playoffs included; a game has no betting line, EPA or snaps.
-   On this computer PFF's season reports add the positions and every statistic of gold.college_player_stat_card. */
+   PFF's season reports add the positions and every statistic of gold.college_player_stat_card. */
 const collegeDefenseSeasons = () => cached("seasons|DEF", () => snapshotRows(
   "SELECT DISTINCT season FROM gold.college_player_season_card WHERE role = 'DEF' ORDER BY season DESC").then(rows => rows.map(r => r.season)));
 

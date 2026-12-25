@@ -1,9 +1,9 @@
-"""Upload the PFF-free copy of NFL Analysis to the R2 bucket the hosted Worker reads.
+"""Upload the hosted copy of NFL Analysis to the R2 bucket the hosted Worker reads.
 
 The hosted copy (``dashboards/hosted/worker.js``, README §13) serves one page and its Parquet files
 from a Cloudflare R2 bucket, behind Cloudflare Access. This module reads only
 ``dashboards/hosted_site/`` (made by ``build_hosted_site``), never the local dashboard, and refuses
-to plan an upload while anything PFF is in that folder. It is the NFL counterpart of the baseball
+to plan an upload while PFF data outside ``PUBLIC_PFF`` is in that folder. It is the NFL counterpart of the baseball
 project's module of the same name.
 
 Each upload goes into its own folder, ``nfl_analysis_parquet/v<12 hex>/`` (a hash of the files'
@@ -119,11 +119,11 @@ def versioned_page(
 
 
 def build_plan(directory: Path = site.HOSTED_DIRECTORY) -> UploadPlan:
-    """The upload for the hosted copy in ``directory``, after checking it holds nothing of PFF's.
+    """The upload for the hosted copy in ``directory``, after checking it holds no PFF data outside ``PUBLIC_PFF``.
 
     Raises:
         FileNotFoundError: If the page, the manifest or a Parquet file it names is missing.
-        RuntimeError: If anything PFF is in the folder.
+        RuntimeError: If other PFF data is in the folder.
         ValueError: If a file's size differs from the manifest.
     """
     found = site.pff_left(directory)

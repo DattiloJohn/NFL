@@ -1,4 +1,4 @@
-"""The hosted copy holds nothing of PFF's, and only that folder can be uploaded."""
+"""The hosted copy holds no PFF data but the College cards', and only that folder can be uploaded."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ def snapshot(tmp_path: Path) -> tuple[Manifest, Path]:
         table(source, "bronze.cfb_player_games", "SELECT 1 AS game_id"),
         table(source, "gold.college_player_season", "SELECT 1 AS season"),
         table(source, "silver.college_pff_players", "SELECT 1 AS season"),
+        table(source, "gold.college_player_season_card", "SELECT 'CB' AS pff_position"),
         table(source, "gold.college_player_stat_card", "SELECT 'pff_x' AS stat"),
         table(source, "gold.college_team_stat_card", "SELECT 'pff_x' AS stat"),
         table(source, "gold.college_stat_catalogue", "SELECT 'pff_x' AS stat"),
@@ -74,7 +75,13 @@ def test_pff_tables_columns_and_card_rows_are_left_out(
         "gold.card",
         "silver.games",
         "gold.college_player_season",
+        "gold.college_player_season_card",
+        "gold.college_player_stat_card",
+        "gold.college_team_stat_card",
+        "gold.college_stat_catalogue",
     ]
+    assert [c.name for c in result.tables[4].columns] == ["pff_position"]
+    assert result.tables[5].rows == 1  # college's PFF statistics are hosted
     assert [c.name for c in result.tables[0].columns] == ["season", "epa"]
     assert result.tables[1].rows == 1
     assert result.total_bytes == sum(t.bytes for t in result.tables)
@@ -84,6 +91,31 @@ def test_pff_tables_columns_and_card_rows_are_left_out(
         ).fetchall()
     assert card == [("epa",)]
     assert (source / "bronze.pff_week_grades.parquet").exists()  # the local files stay
+
+
+def test_only_college_pff_passes_the_upload_guard(
+    snapshot: tuple[Manifest, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, source = snapshot
+    monkeypatch.setattr(site, "hosted_page", lambda *arguments: "page")
+    for study in stability.STUDIES.values():
+        (tmp_path / study.page.name).write_text("page")
+    (tmp_path / "nfl_analysis_dashboard.html").write_text("page")
+
+    def left(result: Manifest) -> list[str]:
+        (tmp_path / "nfl_analysis_data.json").write_text(result.model_dump_json())
+        return site.pff_left(tmp_path)
+
+    hosted_copy = site.filtered_snapshot(manifest, source, tmp_path / "snap")
+    assert left(hosted_copy) == []
+    for entry in manifest.tables[:2]:  # an NFL column and an NFL card row, unfiltered
+        (name,) = entry.files
+        (tmp_path / "snap" / name).unlink()
+        (tmp_path / "snap" / name).write_bytes((source / name).read_bytes())
+    assert left(hosted_copy) == [
+        "gold.player_season.parquet: column pff_grade",
+        "gold.card.parquet: card rows of PFF statistics",
+    ]
 
 
 def test_stat_stability_loses_pff_statistics_from_every_section() -> None:

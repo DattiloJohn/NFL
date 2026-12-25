@@ -222,7 +222,7 @@ by name, team and season, only if one player fits one PFF id; the same rule give
 * Defense is NULL before 2024 (ESPN has it for about half of 2023's games and few before), and punts
   inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles are not used.
 
-**PFF on college players** (`src/players/college_pff.py`), local only, from 2014:
+**PFF on college players** (`src/players/college_pff.py`; these tables are local only), from 2014:
 
 * `silver.college_pff_teams` pairs PFF's franchise ids with ESPN's team ids by the players' names the two rosters
   share (139 teams, one to one); the build fails if an FBS team of a season PFF has stays without one.
@@ -251,7 +251,7 @@ against FBS players of the role or FBS teams:
   and anyone who ran, caught or threw are defenders too only from ten defensive plays.
 * `pff_position` is PFF's position where it is one of the role's (WR or TE for REC, and WR for a defender who also
   catches, as Travis Hunter; ED, DI, LB, CB or S for DEF) and
-  `pff_percentile` the rank within it. Both are paid data and never hosted, so the public page keeps REC and DEF.
+  `pff_percentile` the rank within it. Both are paid data, hosted for college (§13).
 * Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
   for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
 * The build fails unless it reproduces the published totals above and four team records (LSU 2019, Alabama
@@ -262,8 +262,8 @@ against FBS players of the role or FBS teams:
 `gold.college_stat_catalogue` hold every column of `bronze.pff_college_*`, bowls included. Players, roles and minimums
 are the college card's, so the ranking is among FBS players. Players below the minimum have the group `pff_summary`
 only; the splits would double the table. For teams PFF has pass blocking and run direction alone. PFF has defenders
-from 2014, but the cards start them in 2024, with ESPN's box scores. None of these tables, nor
-`silver.college_pff_*`, is ever hosted (`LOCAL_TABLES` in `dashboards/build_hosted_site.py`).
+from 2014, but the cards start them in 2024, with ESPN's box scores. The three gold tables are hosted
+(`PUBLIC_PFF` in `dashboards/build_hosted_site.py`); `silver.college_pff_*` is not.
 
 * **Seasons PFF charted partly are left out** (`uncharted` of `COLLEGE_PFF`): first downs in 2014 (0.5% of the pass
   attempts, 35% in later seasons), punting in 2014-2015 (a third of the punts) and receiving against man and zone in
@@ -433,7 +433,7 @@ Analysis does: the main card's (QB, RB, WR, TE, Team), then the rest of the box 
 section names, then each PFF set under its own name. The PFF
 statistics named in `PFF_PICKS` (`29a_cards_and_games.js`) move up: into the main card's PFF section, or to the
 top for defenders, kickers and punters; a pick has one row, so it leaves its set. On this computer that is up to about 1,200
-rows for a quarterback; the public site has no PFF rows. The leaderboard lists the same statistics in the same order, also without a
+rows for a quarterback; the public site has PFF rows for college only. The leaderboard lists the same statistics in the same order, also without a
 menu of sets, but leaves the `PFF_PICKS` in their sets. A player page is
 `#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
 day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
@@ -484,7 +484,7 @@ tables the Explorer and Data tabs list, sets the title (NFL Analysis or College 
 saved in the browser. College tables are `bronze.cfb_*`, `bronze.pff_college_*` and `college_*` in silver and
 gold. Both have the same tabs. College's Games, Percentile card, Leaderboard and Stat stability read
 `college_*` tables (§6): ESPN's box scores from 2008, bowls and playoffs included, with no EPA or betting lines.
-On this computer the cards and leaderboard also have PFF's statistics from 2014 and its positions (wide receivers and
+The cards and leaderboard also have PFF's statistics from 2014 and its positions (wide receivers and
 tight ends, five kinds of defender), ranked within the position; Stat stability uses ESPN's alone. Its player page has the career grid, similar players, rolling trend and game log.
 A link to a card opens the football it is of (college ids are all digits); a link to a tab keeps the choice. A query can still name a table of the other one, and an
 NFL player keeps his College panel. Each choice keeps its own chart, query text, run history and joins. Saved
@@ -801,10 +801,14 @@ project's: a Worker (`dashboards/hosted/worker.js`) serves the page and Parquet 
 R2 bucket `nfl-analysis`. **The site is public: anyone with the address can view and download its data,
 without signing in**, and it has no "Ask AI" box. It does not host the betting page.
 
-**No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
-from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
-`stat` starts with `pff_`, or those statistics on Stat stability (50 of 204 tables, 536 MB, on
-2026-12-24). The uploader reads only that folder and refuses while anything PFF is in it. The raw college files
+**The only PFF data hosted is college's** (since 2026-12-24, so anyone can download it): the College cards'
+and leaderboard's statistics and positions, in `gold.college_player_stat_card`, `college_team_stat_card`,
+`college_stat_catalogue` and the `pff_*` columns of `college_player_season_card` (`PUBLIC_PFF`). PFF's ids,
+its raw college tables (so the public College panel has no PFF grades) and all NFL PFF data stay local.
+`dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
+from the built local dashboard without the `bronze.pff_*` tables and, outside `PUBLIC_PFF`, any `pff_` column or
+card row whose `stat` starts with `pff_`, or those statistics on Stat stability.
+The uploader reads only that folder and refuses while any other PFF data is in it. The raw college files
 (`bronze.cfb_*`) stay out as well: of the college data, the `college_*` tables of silver and gold are public. A warehouse
 copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
 of at most 2e-15 in three EPA and win-probability columns, identical percentiles).
@@ -846,7 +850,7 @@ the Worker.
 Each upload keeps the folder the page read until then and deletes older ones, so a tab opened before
 the last upload still works. One opened before two uploads says to reload.
 
-The filter goes by name, so anything new that comes from PFF must keep the prefix (`pff_` tables,
+Everything in a `PUBLIC_PFF` table is hosted, new PFF columns too. Elsewhere the filter goes by name, so anything new that comes from PFF must keep the prefix (`pff_` tables,
 `pff_` columns, `pff_` stat names) or it is uploaded the next morning. In the log, rclone's
 `GetBucketVersioning ... AccessDenied` line during the old-version cleanup is harmless: the token may
 not read that bucket setting, and the delete still happens.
