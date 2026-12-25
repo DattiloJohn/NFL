@@ -225,6 +225,58 @@ def test_every_statistic_is_on_the_catalogue_and_in_the_study() -> None:
         assert entity in college_stability.STATS[target].entities
 
 
+def test_a_kicker_with_a_tackle_is_no_defender_and_team_is_no_player(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    line(connection, (2024, 2), PUNTER, "defensive", {"totalTackles": "2"})
+    for athlete, name in ((21, "- Team"), (22, "Team"), (23, None), (24, "Teamer")):
+        line(connection, (2024, 2), athlete, "defensive", {"totalTackles": "2"})
+        connection.execute(
+            "UPDATE bronze.cfb_player_games SET athlete_name = ? WHERE athlete_id = ?",
+            [name, athlete],
+        )
+    connection.execute(
+        f"CREATE OR REPLACE TABLE silver.college_player_game AS {college_player_game_select()}"
+    )
+    defenders = connection.execute(
+        f"SELECT DISTINCT player_id FROM ({player_season_card_select()}) WHERE role = 'DEF' ORDER BY 1"
+    ).fetchall()
+    assert defenders == [("14",), ("24",)]
+
+
+def test_conference_games_before_espn_marks_them(connection: duckdb.DuckDBPyConnection) -> None:
+    """Before 2014 the marking is worked out, and the title game at a neutral site is left out."""
+    connection.execute(
+        "INSERT INTO bronze.cfb_teams SELECT * REPLACE (5 AS team_id, 'Army' AS location, "
+        "'Independents' AS cfbd_conference) FROM bronze.cfb_teams WHERE team_id = 1"
+    )
+    for game, week, kind, neutral in (
+        (91, 2, 2, False),
+        (92, 14, 2, True),
+        (93, 1, 3, True),
+        (94, 14, 2, False),
+        (95, 15, 2, True),  # a later game of two conferences, as Army-Navy is
+    ):
+        connection.execute(
+            "INSERT INTO bronze.cfb_games BY NAME SELECT 2012 AS season, ? AS game_id, ? AS week, "
+            "? AS season_type, 1 AS home_id, if(game_id = 95, 5, 2) AS away_id, '2012-10-01T17:00Z' AS game_date, "
+            "? AS home_score, 3 AS away_score, 'STATUS_FINAL' AS status, ? AS neutral_site, "
+            "false AS conference_competition",
+            [game, week, kind, game, neutral],
+        )
+    marked = connection.execute(
+        f"SELECT game_id, conference_game FROM ({college_games_select()}) "
+        "WHERE season = 2012 ORDER BY 1"
+    ).fetchall()
+    assert marked == [
+        ("91", True),
+        ("92", False),
+        ("93", False),
+        ("94", True),
+        ("95", False),
+    ]
+
+
 def test_a_teams_interceptions_are_not_named_as_allowed() -> None:
     labels = {entry.stat: (entry.label, entry.direction) for entry in stats_of("TEAM")}
     assert labels["offense_interceptions_per_game"] == ("Interceptions thrown per game", "lower")

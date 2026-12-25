@@ -36,7 +36,14 @@ function collegeLogColumns(role) {
 }
 const HALVES = ["tackles_for_loss", "sacks"];   // a shared one counts half
 const collegeValue = (key, value) => HALVES.includes(key) ? fixed(value) : whole(value);
-const collegeWeek = (week, type) => type === "POST" ? "Bowls and playoffs" : `Week ${week}`;
+const collegeWeek = (week, type) => ({ POST: "Bowls and playoffs", SPRING: "Spring 2021" })[type] ?? `Week ${week}`;
+/** A game's place on the trend's axis: the week, or "Bowl", numbered when a team played several. */
+function collegeWeekShort(row, rows) {
+  if (row.game_type !== "POST") return row.game_type === "SPRING" ? "Spring" : row.week;
+  const bowls = rows.filter(r => r.game_type === "POST");
+  return bowls.length > 1 ? `Bowl ${bowls.indexOf(row) + 1}` : "Bowl";
+}
+const howMany = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 async function drawCollegeLog(ctx) {
   const columns = collegeLogColumns(ctx.role);
@@ -61,7 +68,7 @@ async function collegeByWeek(stale) {
     FROM silver.college_games WHERE season = ${gt.season} ORDER BY week, game_date, home_school`));
   if (stale()) return;
   const weeks = [...new Map(games.map(g => [g.week, g.game_type])).entries()];
-  if (!weeks.some(([week]) => week === gt.week)) gt.week = games.at(-1).week;
+  if (!weeks.some(([week]) => week === gt.week)) gt.week = (games.findLast(g => g.game_type === "POST") ?? games.at(-1)).week;
   $("gt-week").innerHTML = weeks.map(([week, type]) => `<option value="${week}">${collegeWeek(week, type)}</option>`).join("");
   $("gt-week").value = gt.week;
   const week = games.filter(g => g.week === gt.week), at = g => g.neutral_site ? "vs" : "at";
@@ -86,11 +93,11 @@ function collegeLine(p) {
     p.carries > 0 && `${p.carries} car, ${whole(p.rushing_yards)} yds, ${p.rushing_tds} TD`,
     p.receptions > 0 && `${p.receptions} rec, ${whole(p.receiving_yards)} yds, ${p.receiving_tds} TD`,
     p.fg_attempts + p.xp_attempts > 0 && `${p.fg_made}/${p.fg_attempts} FG, ${p.xp_made}/${p.xp_attempts} XP`,
-    p.punts > 0 && `${p.punts} punts, ${fixed(p.punt_yards / p.punts)} avg`,
-    p.tackles > 0 && `${p.tackles} tackle${p.tackles === 1 ? "" : "s"}`,
-    p.sacks > 0 && `${p.sacks} sack${p.sacks === 1 ? "" : "s"}`,
+    p.punts > 0 && `${howMany(p.punts, "punt")}, ${fixed(p.punt_yards / p.punts)} avg`,
+    p.tackles > 0 && howMany(p.tackles, "tackle"),
+    p.sacks > 0 && howMany(p.sacks, "sack"),
     p.interceptions_caught > 0 && `${p.interceptions_caught} int caught`,
-    p.passes_defended > 0 && `${p.passes_defended} passes defended`,
+    p.passes_defended > 0 && howMany(p.passes_defended, "pass defended", "passes defended"),
   ].filter(Boolean).join("; ");
 }
 
@@ -120,7 +127,7 @@ async function collegeStandings(stale) {
     [["Team"], ["Conf.", true], ["W–L", true], ["Diff", true], ["Yds/play", true], ["Allowed", true]],
     teams.map(r => [esc(r.team_name), `${r.conference_wins}–${r.conference_losses}`, record(r), signed(r.point_difference, 0), fixed(r.offense_yards_per_play, 2), fixed(r.defense_yards_per_play, 2)]))}</div>`).join("")}</div>` +
     notes("FBS teams, bowls and playoffs included in the record. Ordered by conference win percentage, then overall: not the conferences’ tie-break rules.",
-      "Which games count for the conference is ESPN’s marking; a championship game does not.");
+      "A conference championship game counts in the overall record but not in the conference one.");
 }
 
 async function collegeHistory(stale) {

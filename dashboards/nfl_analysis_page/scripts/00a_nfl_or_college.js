@@ -39,7 +39,7 @@ const football = (() => {
   select.value = chosen;
   const change = value => {
     if (!keep(value)) return;
-    if (!location.hash.startsWith("#tab=")) history.replaceState(null, "", location.pathname + location.search);   // a card is of one of them
+    if (location.hash.includes("player=")) history.replaceState(null, "", "#tab=card");   // a card is of one of them: keep only its tab
     location.reload();
   };
   select.addEventListener("change", () => change(select.value));

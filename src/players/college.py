@@ -70,6 +70,10 @@ SCHOOL_ALIASES: Final[Mapping[str, str]] = {
 """Another name of a college -> the one compared, both reduced to their letters."""
 FBS: Final[SqlText] = "teams.division = 'fbs' AND NOT teams.is_all_star AND NOT teams.is_exhibition"
 """A real FBS team: ESPN lists the all-star games' sides as FBS teams too."""
+NAMED_PLAYER: Final[SqlText] = (
+    "(athlete_id > 0 AND NOT regexp_matches(athlete_name, '(^|- )Team$'))"
+)
+"""A player's row: ESPN also credits plays to "Team", "- Team" or nobody (a NULL name is not true)."""
 
 KNOWN_LINKS: Final[Mapping[int, str]] = {
     378497: "00-0029665",  # Robert Griffin III; another Robert Griffin left Baylor the same year
@@ -121,7 +125,7 @@ def college_players_select() -> SqlText:
             SELECT DISTINCT box.athlete_id, box.athlete_name, box.season, teams.location AS school
             FROM bronze.cfb_player_games AS box
             JOIN bronze.cfb_teams AS teams USING (season, team_id)
-            WHERE box.athlete_id > 0 AND {FBS}
+            WHERE {NAMED_PLAYER} AND {FBS}
               AND box.category IN ('passing', 'rushing', 'receiving')
         ), athletes AS (
             SELECT athlete_id, max_by(athlete_name, (season, athlete_name)) AS athlete_name,
@@ -244,7 +248,7 @@ def college_player_season_select() -> SqlText:
                    {_total("receivingYards", "receiving")} AS receiving_yards,
                    {_total("receivingTouchdowns", "receiving")} AS receiving_tds
             FROM bronze.cfb_player_games
-            WHERE athlete_id > 0 AND season >= {FIRST_SEASON}
+            WHERE {NAMED_PLAYER} AND season >= {FIRST_SEASON}
               AND category IN ('passing', 'rushing', 'receiving')
               AND game_id NOT IN (SELECT game_id FROM finished WHERE listing > 1)
             GROUP BY ALL

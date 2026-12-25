@@ -17,7 +17,7 @@ from typing import Final
 import duckdb
 
 from src.core.sql_helpers import SqlText
-from src.players.college import FBS, FIRST_SEASON
+from src.players.college import FBS, FIRST_SEASON, NAMED_PLAYER
 from src.warehouse.warehouse_meta import (
     TableBuild,
     atomic_build,
@@ -80,6 +80,25 @@ TEAM_COLUMNS: Final[tuple[str, ...]] = (
 HALVES: Final[frozenset[str]] = frozenset({"sacks", "tackles_for_loss"})
 LONGEST: Final[frozenset[str]] = frozenset({"fg_long", "punt_long"})
 
+CONFERENCE_GAMES_MARKED: Final[int] = 2014
+"""The first season ESPN marks conference games; before it, nearly none is."""
+SAME_CONFERENCE: Final[SqlText] = (
+    "coalesce(home.cfbd_conference = away.cfbd_conference "
+    "AND NOT contains(home.cfbd_conference, 'Independents'), false)"
+)
+TITLE_GAME: Final[SqlText] = f"""(listed.week = max(listed.week) FILTER (
+                        WHERE season_type = 2 AND {SAME_CONFERENCE}) OVER (PARTITION BY listed.season)
+                    AND (neutral_site
+                         OR home.cfbd_conference IN ('Conference USA', 'Pac-12')
+                         OR (home.cfbd_conference = 'Mountain West' AND listed.season = 2013)))"""
+"""A conference championship of 2008-2013: in the last week with conference games, at a neutral site
+or, in the three conferences that played it at a school's stadium, their only game of that week."""
+NOT_CONFERENCE: Final[SqlText] = (
+    "((least(home_id, away_id) = 349 AND greatest(home_id, away_id) = 2426) OR game_id = 312530038)"
+)
+"""Army-Navy, though both play in the American since 2024 and ESPN marks 2026's as a conference game;
+and California at Colorado in 2011, which the two Pac-12 members played as a non-conference game."""
+
 
 def box_column(name: str) -> SqlText:
     """One statistic of a box score over its own part; NULL where the source does not hold it."""
@@ -103,7 +122,9 @@ def college_games_select() -> SqlText:
     """Finished games with an FBS team, all-star games aside.
 
     A game ESPN lists twice keeps the listing with a box score. A postseason game takes the week after
-    the season's last regular one, so weeks stay in order.
+    the season's last regular one, and the two games of spring 2021 the week after that, so weeks stay
+    in order. ESPN's marking of conference games starts in 2014; before it, a regular-season game
+    within a conference is one unless it is the title game, which is how ESPN marks the later seasons.
     """
     return f"""
         WITH held AS (
@@ -119,15 +140,20 @@ def college_games_select() -> SqlText:
             WHERE status = 'STATUS_FINAL' AND season_type <> 4 AND season >= {FIRST_SEASON}
         )
         SELECT CAST(game_id AS VARCHAR) AS game_id, CAST(listed.season AS INTEGER) AS season,
-               CAST(CASE season_type WHEN 3 THEN last_week + 1 ELSE week END AS INTEGER) AS week,
-               CASE season_type WHEN 3 THEN 'POST' ELSE 'REG' END AS game_type,
+               CAST(CASE season_type WHEN 3 THEN last_week + 1 WHEN 5 THEN last_week + 2
+                    ELSE week END AS INTEGER) AS week,
+               CASE season_type WHEN 3 THEN 'POST' WHEN 5 THEN 'SPRING' ELSE 'REG' END AS game_type,
                CAST(timezone('America/New_York', timezone('UTC',
                     strptime(game_date, '%Y-%m-%dT%H:%MZ'))) AS DATE) AS game_date,
                CAST(away_id AS VARCHAR) AS away_team, away.location AS away_school,
                CAST(away_score AS INTEGER) AS away_score,
                CAST(home_id AS VARCHAR) AS home_team, home.location AS home_school,
                CAST(home_score AS INTEGER) AS home_score,
-               neutral_site, conference_competition AS conference_game,
+               neutral_site,
+               CASE WHEN {NOT_CONFERENCE} THEN false
+                    WHEN listed.season >= {CONFERENCE_GAMES_MARKED} THEN conference_competition
+                    ELSE season_type <> 3 AND {SAME_CONFERENCE} AND NOT {TITLE_GAME}
+               END AS conference_game,
                game_id IN (SELECT game_id FROM held) AS has_box_score
         FROM listed
         JOIN bronze.cfb_teams AS home ON home.season = listed.season AND home.team_id = home_id
@@ -148,7 +174,7 @@ def college_player_game_select() -> SqlText:
                    max(athlete_name) AS player_name,
                    {columns}
             FROM bronze.cfb_player_games
-            WHERE athlete_id > 0 AND season >= {FIRST_SEASON}
+            WHERE {NAMED_PLAYER} AND season >= {FIRST_SEASON}
             GROUP BY season, game_id, team_id, athlete_id
         ) AS box
         JOIN (

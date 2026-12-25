@@ -405,9 +405,10 @@ function cardCells({ kind, season, stats }) {
   const from = main => {
     const where = ["c.value IS NOT NULL", !team && roleFilter(kind, "c."), season && `c.season = ${season}`, stats && `c.stat IN (${quoted})`];
     // kickers' and punters' rates: one kick made is 100%, so those below the minimum follow the qualified
+    const rate = !main ? "s.section = 'Rates'" : OWN && ["K", "P"].includes(kind) ? "s.number_format <> 'int'" : "false";
     return `SELECT CAST(c.season AS INTEGER) AS season, c.team, c.stat, s.direction, c.value, CAST(c.percentile AS INTEGER) AS percentile,
         ${team ? "c.team AS id, c.team_name AS name, c.wins, c.losses, c.ties, true AS qualified" : "c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified"},
-        ${team || main ? "false" : "s.section = 'Rates' AND NOT c.qualified"} AS aside
+        ${team ? "false" : `${rate} AND NOT c.qualified`} AS aside
       FROM ${main ? `gold.${OWN}${team ? "team" : "player"}_season_card` : team ? "gold.team_stat_card" : playerCardTable(kind)} c
       JOIN ${main ? `gold.${OWN}card_statistics` : "gold.stat_catalogue"} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where.filter(Boolean).join(" AND ")}`;
@@ -531,7 +532,7 @@ const TREND_STATS = OWN ? COLLEGE_TREND_STATS() : {
 /** One row per game of the player's season, with the mean of the up to four games played before it (any season). */
 const gameSeries = (player, season, expression) => snapshotRows(`
   WITH every_game AS (
-    SELECT g.season, g.week, ${OWN ? "g.game_number" : "g.week"} AS turn, CAST(${expression} AS DOUBLE) AS value
+    SELECT g.season, g.week, ${OWN ? "g.game_number" : "g.week"} AS turn, ${OWN ? "g.game_type" : "NULL"} AS game_type, CAST(${expression} AS DOUBLE) AS value
     FROM silver.${OWN}player_game g WHERE g.player_id = '${player}'
   ), rolled AS (
     SELECT *, avg(value) OVER (ORDER BY season, turn ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING) AS before
@@ -555,7 +556,7 @@ async function drawTrend(ctx) {
   if (!shown) return;
   $("pp-stat").addEventListener("change", e => { view.stat = e.target.value; redrawPanel(); });
   if (rows.every(r => r.value === null)) { $("pp-body").innerHTML = `<p class="table-meta">${label} is not held for ${ctx.season}.</p>`; return; }
-  lineChart(rows.map(r => r.week), [
+  lineChart(rows.map(r => OWN ? collegeWeekShort(r, rows) : r.week), [
     series(label, rows.map(r => r.value), token("--accent"), { showLine: false }),
     series("Average of the 4 games before", rows.map(r => r.before), token("--ink-2"), { pointRadius: 0 }),
   ], label);

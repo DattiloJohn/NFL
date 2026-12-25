@@ -213,7 +213,12 @@ by name, team and season, only if one player fits one PFF id; the same rule give
 
 * `silver.college_games` has a row per finished game, `silver.college_team_game` one per game and side
   and `silver.college_player_game` one per game and player in the box score. All-star games are left out;
-  a postseason game takes the week after the last regular one.
+  a postseason game takes the week after the last regular one, and the two of spring 2021 the week after that.
+  Plays ESPN credits to "Team" or to nobody count for the team but make no player.
+* `conference_game` is ESPN's marking from 2014. ESPN marks almost none before, so there it is worked out: a
+  regular-season game within a conference, title games aside. That rule gives ESPN's own marking in 2014 and later
+  but for one or two scheduled non-conference games between members. Army-Navy never
+  counts, nor does California-Colorado 2011, which was played as a non-conference game.
 * Defense is NULL before 2024 (ESPN has it for about half of 2023's games and few before), and punts
   inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles are not used.
 
@@ -231,7 +236,8 @@ against FBS players of the role or FBS teams:
   `gold.college_card_statistics` (the list of statistics). `player_id` is ESPN's college id here, while in
   `gold.college_player_season` it is the NFL id.
 * A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
-  together), DEF (from 2024, all defenders together), K and P. One player can have several.
+  together), DEF (from 2024, all defenders together), K and P. One player can have several; kickers, punters
+  and players with a role on offense are defenders too only from ten defensive plays.
 * Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
   for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
 * The build fails unless it reproduces the published totals above and four team records (LSU 2019, Alabama

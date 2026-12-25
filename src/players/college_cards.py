@@ -235,6 +235,7 @@ def player_season_card_select() -> SqlText:
     A quarterback threw at least twice a game and on a tenth of his plays (an option quarterback runs
     more than he throws), or more often than he ran and caught; the others go by carries against
     catches. Fewer than ten plays and one a game give no role on offense.
+    A kicker, a punter or a player with a role on offense is a defender too from ten defensive plays.
     """
     one_role = " UNION ALL BY NAME ".join(
         f"""
@@ -265,7 +266,7 @@ def player_season_card_select() -> SqlText:
                         WHEN attempts > carries + receptions THEN 'QB'
                         WHEN carries > receptions THEN 'RB' ELSE 'REC' END,
                    CASE WHEN season >= {DEFENSE_FIRST_SEASON} AND defended > 0
-                             AND (defended >= 10 OR plays < games) THEN 'DEF' END,
+                             AND (defended >= 10 OR (plays < games AND kicks + punts = 0)) THEN 'DEF' END,
                    CASE WHEN kicks > 0 THEN 'K' END, CASE WHEN punts > 0 THEN 'P' END
                    ], lambda role: role IS NOT NULL)) AS role
             FROM (

@@ -86,8 +86,8 @@ _BOX: Final[Mapping[str, str]] = {
 _GAME: Final[Mapping[str, str]] = {
     "game_id": "ESPN's game id, as text.",
     "season": "Season, named by the year it starts in; bowls and playoffs belong to it.",
-    "week": "Week of the season; bowls and playoffs take the week after the last regular one.",
-    "game_type": "REG for the regular season (conference championships included), POST for bowls and playoffs.",
+    "week": "Week of the season; bowls and playoffs take the week after the last regular one, and two games of spring 2021 the one after that.",
+    "game_type": "REG for the regular season (conference championships included), POST for bowls and playoffs, SPRING for two games of spring 2021.",
     "game_date": "Day of the game, Eastern time.",
     "game_number": "The team's games of the season in order of date, 1 being the first.",
     "team": "ESPN's college team id, as text.",
@@ -245,12 +245,12 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "home_team": "ESPN's id of the home team, as text.",
         "home_school": "The home team's college.",
         "home_score": "Points scored by the home team.",
-        "conference_game": "Whether it was a conference game, as ESPN marks it.",
+        "conference_game": "Whether it was a conference game, title games aside: ESPN's marking from 2014, before it whether both teams were in one conference.",
         "has_box_score": "Whether ESPN has a box score for the game.",
     },
     "silver.college_team_game": {
         **_GAME,
-        "conference_game": "Whether it was a conference game, as ESPN marks it.",
+        "conference_game": "Whether it was a conference game, title games aside: ESPN's marking from 2014, before it whether both teams were in one conference.",
         "has_box_score": "Whether ESPN has a box score for the team; its totals are empty without one.",
         **_BOX,
         **{
