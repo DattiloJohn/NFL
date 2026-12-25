@@ -1,0 +1,238 @@
+"""College games and box scores, one row per game, team and player (ESPN's ``bronze.cfb_*``).
+
+``silver.college_games``        one row per finished game with an FBS team, from 2008.
+``silver.college_team_game``    one row per game and side: result and the box score's team totals.
+``silver.college_player_game``  one row per game and player with a line in the box score.
+
+Bowls and playoffs are included. Ids are text, as in the NFL tables. What a box score cannot supply
+is NULL: every statistic of a game without one, defense before :data:`DEFENSE_FIRST_SEASON`, and
+where punts ended in the seasons ESPN fills with zeros.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Final
+
+import duckdb
+
+from src.core.sql_helpers import SqlText
+from src.players.college import FBS, FIRST_SEASON
+from src.warehouse.warehouse_meta import (
+    TableBuild,
+    atomic_build,
+    count_rule,
+    duplicate_rule,
+    enforce_quality_rules,
+    materialize_table,
+)
+
+SOURCE_FILES: Final[tuple[str, ...]] = ("src/players/college_games.py", "src/players/college.py")
+DEFENSE_FIRST_SEASON: Final[int] = 2024
+"""The first season nearly every game has defensive lines; 2023 has them for about half."""
+PUNT_PLACEMENT_HELD: Final[SqlText] = "(season = 2014 OR season >= 2021)"
+"""ESPN fills touchbacks and punts inside the 20 with zeros for most games of the other seasons."""
+
+BOX_COLUMNS: Final[Mapping[str, tuple[str, str]]] = {
+    "completions": ("passing", "split_part(\"completions/passingAttempts\", '/', 1)"),
+    "attempts": ("passing", "split_part(\"completions/passingAttempts\", '/', 2)"),
+    "passing_yards": ("passing", '"passingYards"'),
+    "passing_tds": ("passing", '"passingTouchdowns"'),
+    "interceptions": ("passing", '"interceptions"'),
+    "carries": ("rushing", '"rushingAttempts"'),
+    "rushing_yards": ("rushing", '"rushingYards"'),
+    "rushing_tds": ("rushing", '"rushingTouchdowns"'),
+    "receptions": ("receiving", '"receptions"'),
+    "receiving_yards": ("receiving", '"receivingYards"'),
+    "receiving_tds": ("receiving", '"receivingTouchdowns"'),
+    "fg_made": ("kicking", "split_part(\"fieldGoalsMade/fieldGoalAttempts\", '/', 1)"),
+    "fg_attempts": ("kicking", "split_part(\"fieldGoalsMade/fieldGoalAttempts\", '/', 2)"),
+    "fg_long": ("kicking", '"longFieldGoalMade"'),
+    "xp_made": ("kicking", "split_part(\"extraPointsMade/extraPointAttempts\", '/', 1)"),
+    "xp_attempts": ("kicking", "split_part(\"extraPointsMade/extraPointAttempts\", '/', 2)"),
+    "kicking_points": ("kicking", '"totalKickingPoints"'),
+    "punts": ("punting", '"punts"'),
+    "punt_yards": ("punting", '"puntYards"'),
+    "punt_long": ("punting", '"longPunt"'),
+    "punts_inside_20": ("punting", '"puntsInside20"'),
+    "punt_touchbacks": ("punting", '"touchbacks"'),
+    "tackles": ("defensive", '"totalTackles"'),
+    "solo_tackles": ("defensive", '"soloTackles"'),
+    "sacks": ("defensive", '"sacks"'),
+    "tackles_for_loss": ("defensive", '"tacklesForLoss"'),
+    "passes_defended": ("defensive", '"passesDefended"'),
+    "hurries": ("defensive", '"hurries"'),
+    "defensive_tds": ("defensive", '"defensiveTouchdowns"'),
+    "interceptions_caught": ("interceptions", '"interceptions"'),
+}
+"""Our column -> ESPN's part of the box score and its column there."""
+TEAM_COLUMNS: Final[tuple[str, ...]] = (
+    "completions",
+    "attempts",
+    "passing_yards",
+    "passing_tds",
+    "interceptions",
+    "carries",
+    "rushing_yards",
+    "rushing_tds",
+)
+"""The statistics a team's row adds up, its own and its opponent's (``opponent_…``)."""
+HALVES: Final[frozenset[str]] = frozenset({"sacks", "tackles_for_loss"})
+LONGEST: Final[frozenset[str]] = frozenset({"fg_long", "punt_long"})
+
+
+def box_column(name: str) -> SqlText:
+    """One statistic of a box score over its own part; NULL where the source does not hold it."""
+    category, source = BOX_COLUMNS[name]
+    kind = "DOUBLE" if name in HALVES else "INTEGER"
+    total = "max" if name in LONGEST else "sum"
+    value = (
+        f"CAST(coalesce({total}(CAST({source} AS {kind})) "
+        f"FILTER (WHERE category = '{category}'), 0) AS {kind})"
+    )
+    held = {
+        "defensive": f"season >= {DEFENSE_FIRST_SEASON}",
+        "interceptions": f"season >= {DEFENSE_FIRST_SEASON}",
+    }.get(category)
+    if name in ("punts_inside_20", "punt_touchbacks"):
+        held = PUNT_PLACEMENT_HELD
+    return f"CASE WHEN {held} THEN {value} END" if held else value
+
+
+def college_games_select() -> SqlText:
+    """Finished games with an FBS team, all-star games aside.
+
+    A game ESPN lists twice keeps the listing with a box score. A postseason game takes the week after
+    the season's last regular one, so weeks stay in order.
+    """
+    return f"""
+        WITH held AS (
+            SELECT DISTINCT game_id FROM bronze.cfb_player_games WHERE category = 'rushing'
+        ), listed AS (
+            SELECT *, row_number() OVER (
+                       PARTITION BY season,
+                                    least((home_id, home_score), (away_id, away_score)),
+                                    greatest((home_id, home_score), (away_id, away_score))
+                       ORDER BY game_id NOT IN (SELECT game_id FROM held), game_id) AS listing,
+                   max(week) FILTER (WHERE season_type = 2) OVER (PARTITION BY season) AS last_week
+            FROM bronze.cfb_games
+            WHERE status = 'STATUS_FINAL' AND season_type <> 4 AND season >= {FIRST_SEASON}
+        )
+        SELECT CAST(game_id AS VARCHAR) AS game_id, CAST(listed.season AS INTEGER) AS season,
+               CAST(CASE season_type WHEN 3 THEN last_week + 1 ELSE week END AS INTEGER) AS week,
+               CASE season_type WHEN 3 THEN 'POST' ELSE 'REG' END AS game_type,
+               CAST(timezone('America/New_York', timezone('UTC',
+                    strptime(game_date, '%Y-%m-%dT%H:%MZ'))) AS DATE) AS game_date,
+               CAST(away_id AS VARCHAR) AS away_team, away.location AS away_school,
+               CAST(away_score AS INTEGER) AS away_score,
+               CAST(home_id AS VARCHAR) AS home_team, home.location AS home_school,
+               CAST(home_score AS INTEGER) AS home_score,
+               neutral_site, conference_competition AS conference_game,
+               game_id IN (SELECT game_id FROM held) AS has_box_score
+        FROM listed
+        JOIN bronze.cfb_teams AS home ON home.season = listed.season AND home.team_id = home_id
+        JOIN bronze.cfb_teams AS away ON away.season = listed.season AND away.team_id = away_id
+        WHERE listing = 1 AND 'fbs' IN (home.division, away.division)
+        ORDER BY game_date, game_id
+    """
+
+
+def college_player_game_select() -> SqlText:
+    """One row per game, team and player; plays ESPN credits to no player are left out."""
+    columns = ",\n                   ".join(f"{box_column(name)} AS {name}" for name in BOX_COLUMNS)
+    return f"""
+        SELECT box.*, sides.* EXCLUDE (game_id, team)
+        FROM (
+            SELECT CAST(game_id AS VARCHAR) AS game_id, CAST(team_id AS VARCHAR) AS team,
+                   CAST(athlete_id AS VARCHAR) AS player_id,
+                   max(athlete_name) AS player_name,
+                   {columns}
+            FROM bronze.cfb_player_games
+            WHERE athlete_id > 0 AND season >= {FIRST_SEASON}
+            GROUP BY season, game_id, team_id, athlete_id
+        ) AS box
+        JOIN (
+            SELECT game_id, team, school, is_fbs, season, week, game_type, game_date, game_number,
+                   opponent, opponent_school, is_home, result, points_for, points_against
+            FROM silver.college_team_game
+        ) AS sides USING (game_id, team)
+        ORDER BY season, game_date, game_id, team, player_id
+    """
+
+
+def college_team_game_select() -> SqlText:
+    """One row per game and side; totals include the plays ESPN credits to no player."""
+    totals = ", ".join(f"{box_column(name)} AS {name}" for name in TEAM_COLUMNS)
+    own = ", ".join(f"own.{name}" for name in TEAM_COLUMNS)
+    allowed = ", ".join(f"other.{name} AS opponent_{name}" for name in TEAM_COLUMNS)
+    return f"""
+        WITH box AS (
+            SELECT CAST(game_id AS VARCHAR) AS game_id, CAST(team_id AS VARCHAR) AS team, {totals}
+            FROM bronze.cfb_player_games WHERE season >= {FIRST_SEASON}
+            GROUP BY season, game_id, team_id
+            HAVING count(*) FILTER (WHERE category = 'rushing') > 0
+        ), sides AS (
+            SELECT game_id, season, week, game_type, game_date, neutral_site, conference_game,
+                   home_team AS team, home_school AS school, away_team AS opponent,
+                   away_school AS opponent_school, true AS is_home,
+                   home_score AS points_for, away_score AS points_against
+            FROM silver.college_games
+            UNION ALL BY NAME
+            SELECT game_id, season, week, game_type, game_date, neutral_site, conference_game,
+                   away_team AS team, away_school AS school, home_team AS opponent,
+                   home_school AS opponent_school, false AS is_home,
+                   away_score AS points_for, home_score AS points_against
+            FROM silver.college_games
+        )
+        SELECT sides.*, coalesce({FBS}, false) AS is_fbs,
+               CAST(row_number() OVER (PARTITION BY sides.season, sides.team
+                    ORDER BY game_date, game_id) AS INTEGER) AS game_number,
+               CASE WHEN points_for > points_against THEN 'W'
+                    WHEN points_for < points_against THEN 'L' ELSE 'T' END AS result,
+               own.team IS NOT NULL AS has_box_score, {own}, {allowed}
+        FROM sides
+        JOIN bronze.cfb_teams AS teams
+          ON teams.season = sides.season AND CAST(teams.team_id AS VARCHAR) = sides.team
+        LEFT JOIN box AS own USING (game_id, team)
+        LEFT JOIN box AS other ON other.game_id = sides.game_id AND other.team = sides.opponent
+        ORDER BY sides.season, game_date, game_id, is_home
+    """
+
+
+def _build(table: str, *depends_on: str) -> TableBuild:
+    return TableBuild(
+        table=table,
+        layer="silver",
+        sources=SOURCE_FILES,
+        depends_on=depends_on,
+        builder="python -m src.warehouse.warehouse --layers silver",
+    )
+
+
+@atomic_build
+def build_college_games(connection: duckdb.DuckDBPyConnection) -> None:
+    """The three game tables and their checks."""
+    raw = ("bronze.cfb_games", "bronze.cfb_player_games", "bronze.cfb_teams")
+    games, teams, players = (
+        f"silver.college_{name}" for name in ("games", "team_game", "player_game")
+    )
+    materialize_table(connection, _build(games, *raw), college_games_select())
+    materialize_table(connection, _build(teams, games, *raw[1:]), college_team_game_select())
+    materialize_table(connection, _build(players, teams, raw[1]), college_player_game_select())
+    enforce_quality_rules(connection, games, [duplicate_rule(connection, games, ("game_id",))])
+    enforce_quality_rules(
+        connection,
+        teams,
+        [
+            duplicate_rule(connection, teams, ("game_id", "team")),
+            count_rule(
+                connection,
+                "games_without_two_sides",
+                f"SELECT count(*) FROM {games} WHERE game_id NOT IN "
+                f"(SELECT game_id FROM {teams} GROUP BY game_id HAVING count(*) = 2)",
+            ),
+        ],
+    )
+    enforce_quality_rules(
+        connection, players, [duplicate_rule(connection, players, ("game_id", "team", "player_id"))]
+    )

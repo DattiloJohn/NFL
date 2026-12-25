@@ -99,9 +99,13 @@ def without_pff_stats(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def hosted_page(manifest: local.Manifest, stability_page: str) -> str:
-    """The dashboard page for ``manifest`` with ``stability_page`` in its tab."""
-    return render_page(local.template(), manifest, stability_page)
+def hosted_page(manifest: local.Manifest, directory: Path) -> str:
+    """The dashboard page for ``manifest`` with the stability pages of ``directory`` in its tab."""
+    pages = [
+        (directory / study.page.name).read_text(encoding="utf-8")
+        for study in (stability.NFL, stability.COLLEGE)
+    ]
+    return render_page(local.template(), manifest, *pages)
 
 
 def pff_left(directory: Path) -> list[str]:
@@ -120,11 +124,13 @@ def pff_left(directory: Path) -> list[str]:
                     counted = connection.execute(f"SELECT count(*) {rows} WHERE {PFF_STAT}")
                     if counted.fetchone() != (0,):
                         found.append(f"{name}: card rows of PFF statistics")
-    stability_page = (directory / stability.PAGE.name).read_text(encoding="utf-8")
-    if "pff" in stability_page.lower():
-        found.append("the Stat stability page names PFF")
+    found += [
+        f"{study.page.name} names PFF"
+        for study in stability.STUDIES.values()
+        if "pff" in (directory / study.page.name).read_text(encoding="utf-8").lower()
+    ]
     page = (directory / local.PAGE.name).read_text(encoding="utf-8")
-    if page != hosted_page(manifest, stability_page):
+    if page != hosted_page(manifest, directory):
         found.append("the page was not made from this manifest and template: rebuild")
     return found
 
@@ -141,11 +147,12 @@ def build(directory: Path = HOSTED_DIRECTORY) -> local.Manifest:
     manifest = filtered_snapshot(
         manifest, DASHBOARD_DIRECTORY / manifest.folder, directory / manifest.folder
     )
-    numbers = json.loads(stability.DATA_FILE.read_text(encoding="utf-8"))
-    stability_page = stability.page_html(without_pff_stats(numbers))
-    (directory / stability.PAGE.name).write_text(stability_page, encoding="utf-8")
+    for study in stability.STUDIES.values():
+        numbers = json.loads(study.data_file.read_text(encoding="utf-8"))
+        stability_page = stability.page_html(without_pff_stats(numbers), study)
+        (directory / study.page.name).write_text(stability_page, encoding="utf-8")
     (directory / local.MANIFEST.name).write_text(manifest.model_dump_json(), encoding="utf-8")
-    page = hosted_page(manifest, stability_page)
+    page = hosted_page(manifest, directory)
     (directory / local.PAGE.name).write_text(page, encoding="utf-8")
     found = pff_left(directory)
     if found:

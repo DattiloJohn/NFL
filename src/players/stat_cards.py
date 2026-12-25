@@ -1076,11 +1076,12 @@ def build_stat_cards(
     )
     player_card = f"""
         SELECT l.season, l.key AS player_id, p.player_name, p.team, p.role, p.games, p.qualified,
-               l.stat_group, l.stat, l.value, s.direction, f.pff_position, d.detail_position
+               l.stat_group, l.stat, l.value, s.direction,
+               CASE WHEN p.role IN {sql_in_list(DEFENSE)} THEN f.pff_position END AS pff_position,
+               d.detail_position
         FROM _long AS l
         JOIN _players AS p ON p.season = l.season AND p.player_id = l.key
         LEFT JOIN _pff_positions AS f ON f.season = l.season AND f.player_id = l.key
-                                     AND p.role IN {sql_in_list(DEFENSE)}
         LEFT JOIN _detail_positions AS d ON d.season = l.season AND d.player_id = l.key
         JOIN _spec AS s ON s.scope = 'P' AND s.role = p.role AND s.stat_group = l.stat_group
                        AND s.stat = l.stat

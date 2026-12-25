@@ -3,10 +3,15 @@
 // panelHolder, panelChart, dropCharts, axis, chartOptions, tip, placeTip).
 // Every query reads the snapshot through DuckDB. sum() is cast to DOUBLE: DuckDB-WASM returns HUGEINT sums wrong.
 
-const CARD_ROLES = { QB: "Quarterback", RB: "Running back", WR: "Wide receiver", TE: "Tight end" };
-const CARD_TABLES = ["gold.player_season_card", "gold.player_season", "gold.card_statistics", "gold.team_season_card", "gold.team_season"];
+// College's tables have the NFL's names and columns with this before the name, so both are read by the same code; what
+// only college shows is in 29c_college_tabs.js.
+const OWN = football === "college" ? "college_" : "";
+// the kinds of player with a main card and a player page; a college box score cannot tell a tight end from a receiver
+const CARD_ROLES = OWN ? { QB: "Quarterback", RB: "Running back", REC: "Receiver", DEF: "Defender", K: "Kicker", P: "Punter" }
+  : { QB: "Quarterback", RB: "Running back", WR: "Wide receiver", TE: "Tight end" };
+const CARD_TABLES = ["player_season_card", "card_statistics", "team_season_card", "team_season"].map(name => `gold.${OWN}${name}`);
 // defenders, kickers and punters have no main card and no player page: their cards are the long tables' statistics
-const MORE_ROLES = { DL: "Defensive lineman", LB: "Linebacker", DB: "Defensive back", K: "Kicker", P: "Punter" };
+const MORE_ROLES = OWN ? {} : { DL: "Defensive lineman", LB: "Linebacker", DB: "Defensive back", K: "Kicker", P: "Punter" };
 // The defensive positions, ranked among themselves: PFF's here, and on the public site, which has no pff_ columns, those of
 // Next Gen Stats and nflverse. They take the place of DL, LB and DB, which keep only the defenders without one.
 // base: the nflverse role whose catalogue, headline and qualifying minimum the kind shares
@@ -29,16 +34,19 @@ const roleFilter = (role, c = "") => POSITION_KINDS[role] ? `${c}${positionSourc
   : `${c}role = '${role}'${isDefense(role) && positionSource() ? ` AND ${c}${positionSource()}_position IS NULL` : ""}`;
 const playerCardTable = role => POSITION_KINDS[role] ? `(SELECT * REPLACE (${positionSource()}_percentile AS percentile) FROM gold.player_stat_card)` : "gold.player_stat_card";
 const ID_SHAPE = /^[A-Za-z0-9-]+$/;           // player, game and team ids go into SQL, so only these characters
-const view = { role: "QB", season: null, player: null, panel: "grid", stat: "ppr_points", token: 0, players: [],
+const view = { role: "QB", season: null, player: null, panel: "grid", stat: "", token: 0, players: [],
   other: null };   // the player or team shown side by side with the chosen one
 
 // ---- statistic sets: the main card (gold.*_season_card), and every other statistic in the long tables (gold.*_stat_card)
 const STAT_TABLES = ["gold.player_stat_card", "gold.team_stat_card", "gold.stat_catalogue"];
-const hasStatCards = () => STAT_TABLES.every(t => TABLES.has(t));
+const hasStatCards = () => !OWN && STAT_TABLES.every(t => TABLES.has(t));
 const hasMainCard = role => Object.hasOwn(CARD_ROLES, role) || role === "TEAM";
 const plural = name => name.endsWith("man") ? `${name.slice(0, -3)}men` : name.endsWith("y") ? `${name.slice(0, -1)}ies` : `${name}s`;
 const cardKinds = () => Object.keys(CARD_KINDS).filter(role => POSITION_KINDS[role] ? positionSource() : hasStatCards() || hasMainCard(role))
   .map(role => [role, `${plural(kindTitle(role))}${MORE_ROLES[role] && isDefense(role) && positionSource() ? ` (${POSITION_SOURCES[positionSource()].without})` : ""}`]);
+/** The Card menu's choices: the general groups of defenders only while one is open, for a season before the positions start. */
+const cardMenu = open => cardKinds().filter(([role]) => role === open || !(MORE_ROLES[role] && isDefense(role) && positionSource()))
+  .map(([role, name]) => [role, MORE_ROLES[role] ? plural(MORE_ROLES[role]) : name]);
 const statCatalogue = () => cached("stat_catalogue", () => snapshotRows("SELECT * FROM gold.stat_catalogue ORDER BY role, sort_order"));
 
 // ---- the PFF statistics chosen for the top of the card, by position: the column and the name it shows there.
@@ -111,19 +119,21 @@ function writeAddress() {
 }
 
 // ================================================================ the percentile card
-const cardSeasons = () => cached("seasons", () => snapshotRows("SELECT DISTINCT season FROM gold.player_season_card ORDER BY season DESC").then(rows => rows.map(r => r.season)));
+const cardSeasons = () => cached("seasons", () => snapshotRows(`SELECT DISTINCT season FROM gold.${OWN}player_season_card ORDER BY season DESC`).then(rows => rows.map(r => r.season)));
 
 /** The seasons a card kind has. */
-const seasonsOf = role => hasMainCard(role) ? cardSeasons() : cached(`seasons|${role}`, () => snapshotRows(
+const seasonsOf = role => role === "DEF" ? collegeDefenseSeasons() : hasMainCard(role) ? cardSeasons() : cached(`seasons|${role}`, () => snapshotRows(
   `SELECT DISTINCT season FROM gold.player_stat_card WHERE ${roleFilter(role)} AND stat_group = 'box' ORDER BY season DESC`).then(rows => rows.map(r => r.season)));
 
 // the statistic whose leaders come first in the picker of a position without a main card
-const HEADLINE = { DL: "def_sacks", LB: "def_sacks", DB: "def_pass_defended", K: "fg_made", P: "pt_yards" };
+const HEADLINE = OWN ? { QB: "total_yards", RB: "scrimmage_yards", REC: "receiving_yards", DEF: "tackles", K: "kicking_points", P: "punt_yards" }
+  : { DL: "def_sacks", LB: "def_sacks", DB: "def_pass_defended", K: "fg_made", P: "pt_yards" };
 
 /** The names the picker offers: players of a position, or the season's teams (their team code stands in for the id). */
 const seasonPlayers = (role, season) => cached(`players|${role}|${season}`, () => snapshotRows(role === "TEAM"
-  ? `SELECT team AS player_id, team_name AS player_name, team, games, wins, losses, ties FROM gold.team_season WHERE season = ${season}
+  ? `SELECT team AS player_id, team_name AS player_name, ${OWN ? "abbreviation AS " : ""}team, games, wins, losses, ties FROM gold.${OWN}team_season WHERE season = ${season}
      ORDER BY win_pct DESC, team_name`
+  : OWN ? collegePlayersSql(role, season)
   : Object.hasOwn(MORE_ROLES, baseRole(role))
   ? `SELECT player_id, any_value(player_name) AS player_name, any_value(team) AS team, max(games) AS games FROM gold.player_stat_card
      WHERE ${roleFilter(role)} AND stat_group = 'box' AND season = ${season} GROUP BY player_id
@@ -148,7 +158,6 @@ function playerNamed(text) {
 }
 
 function startCard() {
-  $("pc-role").innerHTML = cardKinds().map(([role, name]) => `<option value="${role}">${name}</option>`).join("");
   $("pc-role").addEventListener("change", e => {
     Object.assign(view, { role: e.target.value, player: null, other: null });
     if (POSITION_KINDS[view.role] && beforePositions(view.season)) view.season = null;   // the newest season instead
@@ -220,6 +229,7 @@ async function showCard() {
     if (!seasons.includes(view.season)) view.season = seasons[0];
     $("pc-season").innerHTML = seasons.map(s => `<option value="${s}">${s}</option>`).join("");
     $("pc-season").value = view.season;
+    $("pc-role").innerHTML = cardMenu(view.role).map(([key, name]) => `<option value="${key}">${name}</option>`).join("");
     $("pc-role").value = view.role;
     const players = playerLabels(await seasonPlayers(view.role, view.season));
     if (stale()) return;
@@ -255,13 +265,13 @@ function cardSql({ role, season, player }) {
   const columns = "s.stat, s.label, s.direction, s.number_format, s.source, c.value, c.percentile";
   const main = `
     SELECT ${columns}, ${team ? "true" : "c.qualified"} AS qualified, s.section, s.sort_order
-    FROM gold.card_statistics s LEFT JOIN gold.${kind}_season_card c ON c.stat = s.stat AND ${whose} WHERE s.role = '${role}'`;
+    FROM gold.${OWN}card_statistics s LEFT JOIN gold.${OWN}${kind}_season_card c ON c.stat = s.stat AND ${whose} WHERE s.role = '${role}'`;
   const others = `
     SELECT ${columns}, c.qualified, CASE WHEN s.stat_group = 'box' THEN s.section ELSE s.group_label || ' · ' || s.section END AS section,
       1000 + s.sort_order AS sort_order
     FROM ${team ? "gold.team_stat_card" : playerCardTable(role)} c JOIN gold.stat_catalogue s ON s.role = '${baseRole(role)}' AND s.stat_group = c.stat_group AND s.stat = c.stat
     WHERE ${whose}`;
-  return `${[hasMainCard(role) && main, hasStatCards() && others].filter(Boolean).join(" UNION ALL ")} ORDER BY sort_order`;
+  return `SELECT * FROM (${[hasMainCard(role) && main, hasStatCards() && others].filter(Boolean).join(" UNION ALL ")}) ORDER BY sort_order`;
 }
 
 async function showCardRows(chosen, stale) {
@@ -278,13 +288,14 @@ async function showCardRows(chosen, stale) {
   const [mine, theirs] = await Promise.all([cardSql(view), rival && cardSql({ ...view, player: view.other })]
     .map(async sql => sql ? picksFirst(role, await snapshotRows(sql)) : []));
   const [rows, rivalRows] = rival ? alignedRows(mine, theirs) : [mine, null];
-  const bio = !isTeam && TABLES.has("silver.players")
+  const bio = !isTeam && !OWN && TABLES.has("silver.players")
     ? (await snapshotRows(`SELECT position, strftime(birth_date, '%Y-%m-%d') AS born, college, draft_year, draft_round, draft_pick
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
   if (stale()) return;
-  const position = POSITION_KINDS[role] ? kindTitle(role) : bio?.position;
-  const facts = rival && isTeam ? [`${season} regular season`] : isTeam ? [
-    `<b>${esc(chosen.player_name)}</b>`, `${season} regular season`, record(chosen), `${chosen.games} games`,
+  const position = POSITION_KINDS[role] || OWN ? kindTitle(role) : bio?.position;
+  const when = `${season} ${OWN ? "season, bowls included" : "regular season"}`;
+  const facts = rival && isTeam ? [when] : isTeam ? [
+    `<b>${esc(chosen.player_name)}</b>`, when, record(chosen), `${chosen.games} games`,
   ] : [
     `<b>${esc(chosen.player_name)}</b>`, `${esc(chosen.team)} · ${season}`, position ? esc(position) : null,
     bio?.born ? ageToday(bio.born) : null, `${chosen.games} game${chosen.games === 1 ? "" : "s"}`,
@@ -304,7 +315,7 @@ async function showCardRows(chosen, stale) {
   if (hasPage) showPanel();
 }
 
-const QUALIFIES = { DL: "half of the team’s games", LB: "half of the team’s games", DB: "half of the team’s games",
+const QUALIFIES = { DEF: "half of the team’s games", DL: "half of the team’s games", LB: "half of the team’s games", DB: "half of the team’s games",
   K: "1 field goal attempt per team game", P: "2.5 punts per team game" };
 
 /** The card itself, with every statistic it has. */
@@ -378,7 +389,7 @@ $("pc-body").addEventListener("focusout", () => { tip.hidden = true; });
 
 // ================================================================ the leaderboard: every statistic on the cards, ranked
 // The table itself is the shared leaderboard (sports-core's 28b_leaderboard.js); this says where the cards are.
-const cardCatalogue = () => cached("card_statistics", () => snapshotRows("SELECT * FROM gold.card_statistics ORDER BY role, sort_order"));
+const cardCatalogue = () => cached("card_statistics", () => snapshotRows(`SELECT * FROM gold.${OWN}card_statistics ORDER BY role, sort_order`));
 
 /** A card kind's statistics in the card's order: the main card's, then the long tables', PFF's under the name of their set. */
 async function leaderStats(role) {
@@ -397,8 +408,8 @@ function cardCells({ kind, season, stats }) {
     return `SELECT CAST(c.season AS INTEGER) AS season, c.team, c.stat, s.direction, c.value, CAST(c.percentile AS INTEGER) AS percentile,
         ${team ? "c.team AS id, c.team_name AS name, c.wins, c.losses, c.ties, true AS qualified" : "c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified"},
         ${team || main ? "false" : "s.section = 'Rates' AND NOT c.qualified"} AS aside
-      FROM ${main ? `gold.${team ? "team" : "player"}_season_card` : team ? "gold.team_stat_card" : playerCardTable(kind)} c
-      JOIN ${main ? "gold.card_statistics" : "gold.stat_catalogue"} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
+      FROM ${main ? `gold.${OWN}${team ? "team" : "player"}_season_card` : team ? "gold.team_stat_card" : playerCardTable(kind)} c
+      JOIN ${main ? `gold.${OWN}card_statistics` : "gold.stat_catalogue"} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where.filter(Boolean).join(" AND ")}`;
   };
   return [hasMainCard(kind) && from(true), hasStatCards() && from(false)].filter(Boolean).join(" UNION ALL ");
@@ -419,14 +430,14 @@ const startLeaderboard = () => leaderboard({
 
 // ================================================================ the player page
 const COMMON_PANELS = [["grid", "Career grid"], ["similar", "Similar players"], ["trend", "Rolling trend"], ["log", "Game log"], ["situations", "Situations"], ["college", "College"]];
-const PANELS = {
+const PANELS = OWN ? Object.fromEntries(Object.keys(CARD_ROLES).map(role => [role, COMMON_PANELS.slice(0, 4)])) : {   // college: the first four
   QB: [...COMMON_PANELS, ["passmap", "Pass map"], ["throwing", "Time to throw"], ["pressure", "Pressure"]],
   RB: [...COMMON_PANELS, ["run", "Run direction"], ["redzone", "Red zone"], ["usage", "Snaps and targets"]],
   WR: [...COMMON_PANELS, ["targetmap", "Target map"], ["usage", "Usage"], ["routes", "Routes"]],
   TE: [...COMMON_PANELS, ["targetmap", "Target map"], ["usage", "Usage"], ["routes", "Routes"]],
 };
 const PANEL_DRAW = {
-  grid: drawCareerGrid, similar: drawSimilar, trend: drawTrend, log: drawLog, situations: drawSituations,
+  grid: drawCareerGrid, similar: drawSimilar, trend: drawTrend, log: OWN ? drawCollegeLog : drawLog, situations: drawSituations,
   passmap: ctx => drawFieldMap(ctx, "passer"), targetmap: ctx => drawFieldMap(ctx, "receiver"),
   throwing: drawThrowing, pressure: drawPressure, run: drawRunDirection, redzone: drawRedZone, usage: drawUsage, routes: drawRoutes,
   college: drawCollege,
@@ -466,10 +477,12 @@ async function redrawPanel() {
 const tint = (html, pct, neutral = false, faded = false) => pct === null ? `<td class="cell">${html}</td>`
   : `<td class="cell${faded ? " faded" : ""}" style="--cell:${percentileColor(pct, neutral)}">${html}</td>`;
 
+const SEASON_PART = OWN ? "Bowls and playoffs included." : "Regular season only.";
+
 // ---- career grid: statistic × season, each cell in the card's colors
 async function drawCareerGrid(ctx) {
   const rows = await snapshotRows(`SELECT season, stat, label, direction, number_format, value, percentile, qualified, team, games
-    FROM gold.player_season_card WHERE player_id = '${ctx.player}' AND role = '${ctx.role}' ORDER BY sort_order, season`);
+    FROM gold.${OWN}player_season_card WHERE player_id = '${ctx.player}' AND role = '${ctx.role}' ORDER BY sort_order, season`);
   const seasons = [...new Set(rows.map(r => r.season))].sort((a, b) => a - b);
   const stats = new Map(rows.map(r => [r.stat, r]));
   const cell = new Map(rows.map(r => [`${r.stat}|${r.season}`, r]));
@@ -482,19 +495,19 @@ async function drawCareerGrid(ctx) {
     return r ? tint(`${formatted(r)}<small>${r.percentile ?? "—"}</small>`, r.percentile, r.direction === "neutral", !r.qualified) : `<td class="cell">—</td>`;
   }).join("")}</tr>`).join("");
   ctx.put(`<div class="table-wrap"><table class="data pp-grid"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>` +
-    notes("Regular season only. Value over percentile. Faded cells are seasons below the qualifying minimum."));
+    notes(`${SEASON_PART} Value over percentile. Faded cells are seasons below the qualifying minimum.`));
 }
 
 // ---- similar players: the nearest qualified player-seasons on the card's percentiles
 async function drawSimilar(ctx) {
   const rows = await snapshotRows(`
     WITH mine AS (
-      SELECT stat, percentile FROM gold.player_season_card
+      SELECT stat, percentile FROM gold.${OWN}player_season_card
       WHERE season = ${ctx.season} AND role = '${ctx.role}' AND player_id = '${ctx.player}' AND percentile IS NOT NULL
     )
     SELECT c.player_id, c.season, any_value(c.player_name) AS player_name, any_value(c.team) AS team,
       sqrt(avg(pow(c.percentile - mine.percentile, 2))) AS distance, count(*) AS shared, (SELECT count(*) FROM mine) AS held
-    FROM gold.player_season_card c JOIN mine USING (stat)
+    FROM gold.${OWN}player_season_card c JOIN mine USING (stat)
     WHERE c.role = '${ctx.role}' AND c.qualified AND c.player_id <> '${ctx.player}' AND c.percentile IS NOT NULL
     GROUP BY c.player_id, c.season
     HAVING count(*) >= 0.8 * (SELECT count(*) FROM mine)
@@ -503,11 +516,11 @@ async function drawSimilar(ctx) {
   ctx.put(dataTable([["Player"], ["Season", true], ["Team"], ["Typical percentile gap", true], ["Statistics compared", true]],
     rows.map(r => [playerLink(r.player_id, r.player_name, ctx.role, r.season), r.season, esc(r.team), fixed(r.distance), `${r.shared} of ${r.held}`])) +
     notes("Root mean square gap between the two seasons’ card percentiles, over the statistics both hold (at least 80% of this season’s).",
-      "Percentiles are within each season, so this compares standing among peers, not raw totals. Regular season only."));
+      `Percentiles are within each season, so this compares standing among peers, not raw totals. ${SEASON_PART}`));
 }
 
 // ---- rolling trend: each game, and the average of the four games before it
-const TREND_STATS = {
+const TREND_STATS = OWN ? COLLEGE_TREND_STATS() : {
   ppr_points: ["PPR points", "g.ppr_points", null], passing_yards: ["Passing yards", "g.passing_yards", ["QB"]],
   passing_epa: ["Passing EPA", "g.passing_epa", ["QB"]], rushing_yards: ["Rushing yards", "g.rushing_yards", ["QB", "RB"]],
   carries: ["Carries", "g.carries", ["RB"]], targets: ["Targets", "g.targets", ["RB", "WR", "TE"]],
@@ -518,13 +531,13 @@ const TREND_STATS = {
 /** One row per game of the player's season, with the mean of the up to four games played before it (any season). */
 const gameSeries = (player, season, expression) => snapshotRows(`
   WITH every_game AS (
-    SELECT g.season, g.week, g.season_type, g.opponent, g.game_id, CAST(${expression} AS DOUBLE) AS value
-    FROM silver.player_game g WHERE g.player_id = '${player}'
+    SELECT g.season, g.week, ${OWN ? "g.game_number" : "g.week"} AS turn, CAST(${expression} AS DOUBLE) AS value
+    FROM silver.${OWN}player_game g WHERE g.player_id = '${player}'
   ), rolled AS (
-    SELECT *, avg(value) OVER (ORDER BY season, week ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING) AS before
+    SELECT *, avg(value) OVER (ORDER BY season, turn ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING) AS before
     FROM every_game
   )
-  SELECT * FROM rolled WHERE season = ${season} ORDER BY week`);
+  SELECT * FROM rolled WHERE season = ${season} ORDER BY turn`);
 
 function lineChart(labels, datasets, yTitle) {
   panelChart({ type: "line", data: { labels, datasets }, options: chartOptions(axis("Week"), axis(yTitle)) }, "pp-canvas");
@@ -533,7 +546,7 @@ const series = (label, data, color, extra = {}) => ({ label, data, borderColor: 
 
 async function drawTrend(ctx) {
   const offered = Object.entries(TREND_STATS).filter(([, [, , roles]]) => !roles || roles.includes(ctx.role));
-  if (!offered.some(([key]) => key === view.stat)) view.stat = "ppr_points";
+  if (!offered.some(([key]) => key === view.stat)) view.stat = offered[0][0];
   const [label, expression] = TREND_STATS[view.stat];
   const rows = await gameSeries(ctx.player, ctx.season, expression);
   const controls = `<label class="field">Statistic<select id="pp-stat">${offered.map(([key, [name]]) => `<option value="${key}"${key === view.stat ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
@@ -822,7 +835,7 @@ async function drawRoutes(ctx) {
 const GT_VIEWS = [["week", "Week"], ["standings", "Standings"], ["team", "Team history"], ["league", "League by season"]];
 const gt = { view: "week", season: null, week: null, game: null, team: null, token: 0 };
 
-const GAMES_TABLES = ["silver.games", "silver.team_game", "silver.player_game", "gold.team_season"];
+const GAMES_TABLES = [`silver.${OWN}games`, `silver.${OWN}team_game`, `silver.${OWN}player_game`, `gold.${OWN}team_season`];
 function startGames() {
   $("gt-tabs").addEventListener("click", e => {
     const button = e.target.closest("[data-view]");
@@ -847,12 +860,12 @@ async function showGames() {
   $("gt-week-field").hidden = $("gt-game-field").hidden = gt.view !== "week";
   $("gt-team-field").hidden = gt.view !== "team";
   try {
-    const seasons = await cached("gt-seasons", () => snapshotRows("SELECT DISTINCT season FROM silver.games WHERE played ORDER BY season DESC"));
+    const seasons = await cached("gt-seasons", () => snapshotRows(`SELECT DISTINCT season FROM silver.${OWN}games ${OWN ? "" : "WHERE played "}ORDER BY season DESC`));
     if (stale()) return;
     gt.season ??= seasons[0].season;
     $("gt-season").innerHTML = seasons.map(r => `<option value="${r.season}">${r.season}</option>`).join("");
     $("gt-season").value = gt.season;
-    await ({ week: gamesByWeek, standings, team: teamHistory, league: leagueBySeason })[gt.view](stale);
+    await (OWN ? COLLEGE_VIEWS : { week: gamesByWeek, standings, team: teamHistory, league: leagueBySeason })[gt.view](stale);
     if (!stale()) $("gt-status").textContent = "";
   } catch (error) {
     if (!stale()) $("gt-status").textContent = `This view could not be read: ${error.message}`;

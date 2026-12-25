@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final
 
+from src.players.college_cards import stats_of
+
 _IDS: Final[Mapping[str, str]] = {
     "season": "Season, named by the year it starts in; bowls and playoffs belong to it.",
     "game_id": "ESPN's game id.",
@@ -69,6 +71,52 @@ _GAME_STATS: Final[Mapping[str, str]] = {
     "hurries": "Quarterback hurries.",
     "defensiveTouchdowns": "Touchdowns scored on defense.",
 }
+
+_BOX: Final[Mapping[str, str]] = {
+    "completions": "Completions.",
+    "attempts": "Pass attempts.",
+    "passing_yards": "Passing yards.",
+    "passing_tds": "Touchdown passes.",
+    "interceptions": "Interceptions thrown.",
+    "carries": "Carries, sacks included (the college rule).",
+    "rushing_yards": "Rushing yards, less the yards lost on sacks (the college rule).",
+    "rushing_tds": "Rushing touchdowns.",
+}
+
+_GAME: Final[Mapping[str, str]] = {
+    "game_id": "ESPN's game id, as text.",
+    "season": "Season, named by the year it starts in; bowls and playoffs belong to it.",
+    "week": "Week of the season; bowls and playoffs take the week after the last regular one.",
+    "game_type": "REG for the regular season (conference championships included), POST for bowls and playoffs.",
+    "game_date": "Day of the game, Eastern time.",
+    "game_number": "The team's games of the season in order of date, 1 being the first.",
+    "team": "ESPN's college team id, as text.",
+    "school": "The team's college.",
+    "opponent": "ESPN's id of the other team, as text.",
+    "opponent_school": "The other team's college.",
+    "is_home": "Whether the team was the home side; at a neutral site, the listed one.",
+    "is_fbs": "Whether the team was in the FBS that season. Only games with an FBS team are held.",
+    "result": "W, L or T.",
+    "points_for": "Points the team scored.",
+    "points_against": "Points the other team scored.",
+    "neutral_site": "Whether the game was at a neutral site.",
+}
+
+_CARD: Final[Mapping[str, str]] = {
+    "season": "Season, named by the year it starts in; bowls and playoffs count.",
+    "stat": "Which statistic the row holds.",
+    "label": "Name shown on the card.",
+    "direction": "Whether higher, lower or neither is better.",
+    "number_format": "How the card prints the value.",
+    "section": "Heading the card groups the row under.",
+    "sort_order": "Position of the row on the card.",
+    "value": "The statistic's value.",
+    "qualified": "Whether the row counts in the ranking: a player by his role's minimum per team game, a team always.",
+    "pool_size": "How many qualified players of the season and role (or teams) the value is ranked against.",
+    "percentile": "Rank against the qualified, 1 to 100 (100 is best; for neutral statistics, highest).",
+}
+
+_ROLE: Final = "What he did that season, as a box score names no position: QB, RB, REC (receivers and tight ends), DEF (from 2024), K or P; TEAM for a team."
 
 COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
     "bronze.cfb_player_games": {
@@ -185,6 +233,103 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "team_games": "Finished games of his team that season.",
         "team_games_missing": "Those of them ESPN has no box score for, which his totals leave out.",
         "team_games_uneven": "Games of his team whose box score has passing and receiving yards more than 30 apart: lines are missing or repeated, so his totals may be wrong.",
+    },
+    "silver.college_games": {
+        **{
+            name: _GAME[name]
+            for name in ("game_id", "season", "week", "game_type", "game_date", "neutral_site")
+        },
+        "away_team": "ESPN's id of the away team, as text.",
+        "away_school": "The away team's college.",
+        "away_score": "Points scored by the away team.",
+        "home_team": "ESPN's id of the home team, as text.",
+        "home_school": "The home team's college.",
+        "home_score": "Points scored by the home team.",
+        "conference_game": "Whether it was a conference game, as ESPN marks it.",
+        "has_box_score": "Whether ESPN has a box score for the game.",
+    },
+    "silver.college_team_game": {
+        **_GAME,
+        "conference_game": "Whether it was a conference game, as ESPN marks it.",
+        "has_box_score": "Whether ESPN has a box score for the team; its totals are empty without one.",
+        **_BOX,
+        **{
+            f"opponent_{name}": f"By the opponent: {text[0].lower()}{text[1:]}"
+            for name, text in _BOX.items()
+        },
+    },
+    "silver.college_player_game": {
+        **{name: text for name, text in _GAME.items() if name != "neutral_site"},
+        "player_id": "ESPN's college player id, as text.",
+        "player_name": "Player name, as ESPN lists it.",
+        **_BOX,
+        "receptions": "Receptions.",
+        "receiving_yards": "Receiving yards.",
+        "receiving_tds": "Receiving touchdowns.",
+        "fg_made": "Field goals made.",
+        "fg_attempts": "Field goals tried.",
+        "fg_long": "Longest field goal made, in yards; 0 without one.",
+        "xp_made": "Extra points made.",
+        "xp_attempts": "Extra points tried.",
+        "kicking_points": "Points from field goals and extra points.",
+        "punts": "Punts.",
+        "punt_yards": "Punting yards.",
+        "punt_long": "Longest punt, in yards; 0 without one.",
+        "punts_inside_20": "Punts stopped inside the opponent's 20; empty in 2008-2013 and 2015-2020, which ESPN fills with zeros.",
+        "punt_touchbacks": "Punts for a touchback; empty in the same seasons as punts_inside_20.",
+        "tackles": "Tackles, solo and assisted; every defensive column is empty before 2024.",
+        "solo_tackles": "Solo tackles.",
+        "sacks": "Sacks; a shared one counts half.",
+        "tackles_for_loss": "Tackles behind the line of scrimmage; a shared one counts half.",
+        "passes_defended": "Passes defended.",
+        "hurries": "Quarterback hurries.",
+        "defensive_tds": "Touchdowns scored on defense.",
+        "interceptions_caught": "Interceptions made on defense.",
+    },
+    "gold.college_player_season_card": {
+        **_CARD,
+        "role": _ROLE,
+        "player_id": "ESPN's college player id, as text.",
+        "player_name": "Player name, as ESPN last listed it that season.",
+        "team": "The FBS college or colleges he played for that season.",
+        "games": "Games with a line in a box score.",
+    },
+    "gold.college_team_season": {
+        **{
+            entry.stat: f"{entry.label}, bowls and playoffs included." for entry in stats_of("TEAM")
+        },
+        "season": _CARD["season"],
+        "team": _GAME["team"],
+        "team_name": _GAME["school"],
+        "abbreviation": "ESPN's short code of the team.",
+        "conference": "The team's conference that season, as CollegeFootballData names it.",
+        "games": "Finished games.",
+        "wins": "Wins.",
+        "losses": "Losses.",
+        "ties": "Ties.",
+        "conference_wins": "Wins in conference games.",
+        "conference_losses": "Losses in conference games.",
+        "points_for": "Points scored.",
+        "points_against": "Points allowed.",
+        "point_difference": "Points scored less points allowed.",
+        "games_with_box_score": "Games ESPN has a box score for: the yardage figures rest on these.",
+    },
+    "gold.college_team_season_card": {
+        **_CARD,
+        "team": _GAME["team"],
+        "team_name": _GAME["school"],
+        "abbreviation": "ESPN's short code of the team.",
+        "wins": "Wins.",
+        "losses": "Losses.",
+        "ties": "Ties.",
+    },
+    "gold.college_card_statistics": {
+        **{
+            name: _CARD[name]
+            for name in ("stat", "label", "direction", "number_format", "section", "sort_order")
+        },
+        "role": _ROLE,
+        "source": "Website the statistic comes from, as the card's tooltip names it.",
     },
 }
 """Every column of the college tables."""

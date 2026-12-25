@@ -1,0 +1,254 @@
+"""College games and cards: who counts, what is missing and how the study reads them."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import duckdb
+import pytest
+
+from src.analysis import college_stability
+from src.analysis import stat_stability as nfl_stability
+from src.players.college_cards import (
+    CARD_STATS,
+    card_catalogue,
+    player_season_card_select,
+    stats_of,
+    team_season_select,
+)
+from src.players.college_games import (
+    BOX_COLUMNS,
+    college_games_select,
+    college_player_game_select,
+    college_team_game_select,
+)
+
+BOX_FIELDS = (
+    "completions/passingAttempts",
+    "passingYards",
+    "passingTouchdowns",
+    "interceptions",
+    "rushingAttempts",
+    "rushingYards",
+    "rushingTouchdowns",
+    "receptions",
+    "receivingYards",
+    "receivingTouchdowns",
+    "fieldGoalsMade/fieldGoalAttempts",
+    "longFieldGoalMade",
+    "extraPointsMade/extraPointAttempts",
+    "totalKickingPoints",
+    "punts",
+    "puntYards",
+    "longPunt",
+    "puntsInside20",
+    "touchbacks",
+    "totalTackles",
+    "soloTackles",
+    "sacks",
+    "tacklesForLoss",
+    "passesDefended",
+    "hurries",
+    "defensiveTouchdowns",
+)
+PASSER, RUSHER, CATCHER, TACKLER, PUNTER = range(11, 16)
+
+
+def line(
+    connection: duckdb.DuckDBPyConnection,
+    game: tuple[int, int],
+    athlete: int,
+    category: str,
+    fields: dict[str, str],
+) -> None:
+    """One part of a box score; the ``athlete``'s team is Ole Miss."""
+    names = ", ".join(f'"{name}"' for name in fields)
+    connection.execute(
+        f"INSERT INTO bronze.cfb_player_games (season, game_id, team_id, athlete_id, athlete_name, "
+        f"category, {names}) VALUES (?, ?, 1, ?, ?, ?, {', '.join('?' * len(fields))})",
+        [*game, athlete, f"Player {athlete}", category, *fields.values()],
+    )
+
+
+@pytest.fixture
+def connection() -> Iterator[duckdb.DuckDBPyConnection]:
+    with duckdb.connect() as connection:
+        for schema in ("bronze", "silver", "gold"):
+            connection.execute(f"CREATE SCHEMA {schema}")
+        connection.execute(
+            "CREATE TABLE bronze.cfb_player_games (season BIGINT, game_id BIGINT, "
+            "team_id BIGINT, athlete_id BIGINT, athlete_name VARCHAR, category VARCHAR, "
+            f"{', '.join(f'"{name}" VARCHAR' for name in BOX_FIELDS)})"
+        )
+        connection.execute(
+            "CREATE TABLE bronze.cfb_teams AS SELECT * FROM (VALUES "
+            "(1, 'Ole Miss', 'MISS', 'fbs', false, false), "
+            "(2, 'Baylor', 'BAY', 'fbs', false, false), "
+            "(3, 'Drake', 'DRKE', 'fcs', false, false), "
+            "(4, 'Butler', 'BUT', 'fcs', false, false)) "
+            "AS t(team_id, location, abbreviation, division, is_all_star, is_exhibition), "
+            "(SELECT unnest(range(2004, 2027)) AS season, 'SEC' AS conference_short_name, "
+            "'SEC' AS cfbd_conference)"
+        )
+        connection.execute(
+            "CREATE TABLE bronze.cfb_games AS SELECT * FROM (VALUES "
+            # a night game: already the next day in UTC
+            "(2023, 1, 1, 2, 2, '2023-09-03T00:30Z', 30, 20, 'STATUS_FINAL', false, true), "
+            "(2024, 2, 1, 2, 2, '2024-09-07T17:00Z', 30, 20, 'STATUS_FINAL', false, true), "
+            "(2024, 3, 2, 2, 1, '2024-09-14T17:00Z', 10, 13, 'STATUS_FINAL', false, false), "
+            "(2024, 4, 1, 3, 2, '2024-12-28T17:00Z', 21, 24, 'STATUS_FINAL', true, false), "
+            "(2024, 5, 3, 2, 1, '2024-09-21T17:00Z', 0, 0, 'STATUS_CANCELED', false, false), "
+            "(2024, 6, 1, 4, 2, '2025-01-20T17:00Z', 7, 3, 'STATUS_FINAL', true, false), "
+            "(2024, 7, 1, 2, 3, '2024-09-08T17:00Z', 9, 6, 'STATUS_FINAL', false, true)) "
+            "AS t(season, game_id, week, season_type, home_id, game_date, home_score, away_score, "
+            "status, neutral_site, conference_competition), LATERAL "
+            "(SELECT CASE home_id WHEN 1 THEN 2 WHEN 3 THEN 4 ELSE 1 END AS away_id)"
+        )
+        for game in ((2023, 1), (2024, 2), (2024, 3), (2024, 4)):
+            line(
+                connection,
+                game,
+                PASSER,
+                "passing",
+                {
+                    "completions/passingAttempts": "20/30",
+                    "passingYards": "250",
+                    "passingTouchdowns": "2",
+                    "interceptions": "1",
+                },
+            )
+            for athlete, carries in ((PASSER, "5"), (RUSHER, "20")):
+                line(
+                    connection,
+                    game,
+                    athlete,
+                    "rushing",
+                    {"rushingAttempts": carries, "rushingYards": "60", "rushingTouchdowns": "1"},
+                )
+            line(
+                connection,
+                game,
+                CATCHER,
+                "receiving",
+                {"receptions": "8", "receivingYards": "100", "receivingTouchdowns": "1"},
+            )
+            line(connection, game, TACKLER, "defensive", {"totalTackles": "9", "sacks": "0.5"})
+            line(
+                connection,
+                game,
+                PUNTER,
+                "punting",
+                {"punts": "4", "puntYards": "180", "puntsInside20": "0", "touchbacks": "0"},
+            )
+        connection.register("_college_catalogue", card_catalogue())
+        for name, select in (
+            ("silver.college_games", college_games_select),
+            ("silver.college_team_game", college_team_game_select),
+            ("silver.college_player_game", college_player_game_select),
+            ("gold.college_player_season_card", player_season_card_select),
+            ("gold.college_team_season", team_season_select),
+        ):
+            connection.execute(f"CREATE TABLE {name} AS {select()}")
+        yield connection
+
+
+def test_games_are_the_finished_ones_with_bowls_after_the_last_week(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    games = connection.execute(
+        "SELECT game_id, week, game_type, CAST(game_date AS VARCHAR) "
+        "FROM silver.college_games ORDER BY game_id"
+    ).fetchall()
+    assert games == [
+        ("1", 1, "REG", "2023-09-02"),  # Eastern time
+        ("2", 1, "REG", "2024-09-07"),
+        ("3", 2, "REG", "2024-09-14"),
+        ("4", 3, "POST", "2024-12-28"),  # not the canceled, all-star or FCS one
+    ]
+
+
+def test_a_statistic_the_source_does_not_hold_is_empty_not_zero(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    rows = connection.execute(
+        "SELECT season, max(tackles), max(sacks), max(punts_inside_20), max(passing_yards) "
+        "FROM silver.college_player_game GROUP BY season ORDER BY season"
+    ).fetchall()
+    assert rows == [(2023, None, None, 0, 250), (2024, 9, 0.5, 0, 250)]
+    # Baylor has no box score in any game: its own totals and what Ole Miss allowed are empty
+    empty = connection.execute(
+        "SELECT count(*) FROM silver.college_team_game WHERE "
+        "(team = '2' AND (passing_yards IS NOT NULL OR has_box_score)) "
+        "OR (team = '1' AND opponent_passing_yards IS NOT NULL)"
+    ).fetchone()
+    assert empty == (0,)
+
+
+def test_the_role_is_what_a_player_did(connection: duckdb.DuckDBPyConnection) -> None:
+    roles = connection.execute(
+        "SELECT DISTINCT season, role, player_id FROM gold.college_player_season_card ORDER BY ALL"
+    ).fetchall()
+    in_both = [("P", "15"), ("QB", "11"), ("RB", "12"), ("REC", "13")]
+    assert roles == [
+        *((2023, *pair) for pair in in_both),
+        (2024, "DEF", "14"),  # tackles are held from 2024
+        *((2024, *pair) for pair in in_both),
+    ]
+
+
+def test_card_values_of_a_season(connection: duckdb.DuckDBPyConnection) -> None:
+    values = dict(
+        connection.execute(
+            "SELECT stat, value FROM gold.college_player_season_card "
+            "WHERE season = 2024 AND player_id = '11'"
+        ).fetchall()
+    )
+    assert (values["passing_yards"], values["passing_yards_per_game"]) == (750, 250)
+    # NCAA: (8.4 * 250 + 330 * 2 + 100 * 20 - 200 * 1) / 30
+    assert values["passing_efficiency"] == pytest.approx(152)
+
+
+def test_a_teams_season_counts_the_bowl(connection: duckdb.DuckDBPyConnection) -> None:
+    rows = connection.execute(
+        "SELECT season, wins, losses, conference_wins, points_for, offense_passing_yards_per_game, "
+        "defense_passing_yards_per_game FROM gold.college_team_season WHERE team = '1' ORDER BY 1"
+    ).fetchall()
+    assert rows == [(2023, 0, 1, 0, 20, 250, None), (2024, 1, 2, 0, 54, 250, None)]
+
+
+def test_every_statistic_is_on_the_catalogue_and_in_the_study() -> None:
+    catalogue = card_catalogue()
+    assert not catalogue.duplicated(["role", "stat"]).any()
+    assert set(college_stability.STATS) == {entry.stat for entry in CARD_STATS}
+    for entity in college_stability.ENTITIES:
+        target = college_stability.SEASON_TARGETS[entity]
+        assert entity in college_stability.STATS[target].entities
+
+
+def test_a_teams_interceptions_are_not_named_as_allowed() -> None:
+    labels = {entry.stat: (entry.label, entry.direction) for entry in stats_of("TEAM")}
+    assert labels["offense_interceptions_per_game"] == ("Interceptions thrown per game", "lower")
+    assert labels["defense_interceptions_per_game"] == ("Interceptions made per game", "higher")
+    assert labels["defense_yards_per_game"] == ("Yards per game allowed", "lower")
+
+
+def test_the_study_offers_what_the_page_builder_reads_from_the_nfl_one() -> None:
+    for name in college_stability.__all__:
+        assert hasattr(nfl_stability, name), name
+
+
+@pytest.mark.parametrize("entity", ["qb", "def", "team"])
+def test_the_studys_games_add_up_to_the_card(
+    connection: duckdb.DuckDBPyConnection, entity: str
+) -> None:
+    role = {"qb": "QB", "def": "DEF", "team": "TEAM"}[entity]
+    games = connection.execute(college_stability.games_sql(role)).df()  # type: ignore[arg-type]
+    assert not games.duplicated(["player_id", "season", "game_id"]).any()
+    assert {entry.stat for entry in stats_of(role)} <= set(games.columns)  # type: ignore[arg-type]
+    if entity == "qb":
+        assert games.loc[games["season"] == 2024, "passing_yards"].sum() == 750
+
+
+def test_every_box_score_field_is_in_the_fixture() -> None:
+    for _, source in BOX_COLUMNS.values():
+        assert any(f'"{name}"' in source for name in BOX_FIELDS), source

@@ -11,6 +11,8 @@ from pydantic import BaseModel
 DASHBOARD_DIRECTORY: Final[Path] = Path(__file__).parent
 DATA_PLACEHOLDER: Final[str] = "__DATA__"
 STABILITY_PLACEHOLDER: Final[str] = "__STABILITY_PAGE__"
+COLLEGE_STABILITY_PLACEHOLDER: Final[str] = "__COLLEGE_STABILITY_PAGE__"
+"""Only in the NFL dashboard's template (``more_panels.html``)."""
 
 
 def embedded_json(data: BaseModel) -> str:
@@ -26,10 +28,15 @@ def stability_json(page: str | None) -> str:
     return "null" if page is None else json.dumps(page).replace("<", "\\u003c")
 
 
-def render_page(template: str, data: BaseModel, stability_page: str | None = None) -> str:
-    """``template`` with ``data`` and the stability page (if built) in their places.
+def render_page(
+    template: str,
+    data: BaseModel,
+    stability_page: str | None = None,
+    college_stability_page: str | None = None,
+) -> str:
+    """``template`` with ``data`` and the stability pages (if built) in their places.
 
-    The stability page goes in last, so any placeholder text inside the data is left alone.
+    The stability pages go in last, so any placeholder text inside the data is left alone.
 
     Raises:
         ValueError: If a placeholder is not in the template exactly once.
@@ -38,4 +45,9 @@ def render_page(template: str, data: BaseModel, stability_page: str | None = Non
         if template.count(placeholder) != 1:
             raise ValueError(f"the template must hold {placeholder} exactly once")
     page = template.replace(DATA_PLACEHOLDER, embedded_json(data))
-    return page.replace(STABILITY_PLACEHOLDER, stability_json(stability_page))
+    for placeholder, stability in (
+        (STABILITY_PLACEHOLDER, stability_page),
+        (COLLEGE_STABILITY_PLACEHOLDER, college_stability_page),
+    ):
+        page = page.replace(placeholder, stability_json(stability))
+    return page

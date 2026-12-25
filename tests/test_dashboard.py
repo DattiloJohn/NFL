@@ -126,7 +126,7 @@ def position_kind_helpers() -> str:
     start = TEMPLATE.index("const POSITION_KINDS")
     lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
     kinds = lines[: lines.index("/** Where the positions come from")]
-    roles = "const CARD_ROLES = {}, MORE_ROLES = {};\n"
+    roles = 'const OWN = "", CARD_ROLES = {}, MORE_ROLES = {};\n'
     return roles + kinds + lines[lines.index("const CARD_KINDS") :]
 
 
@@ -952,7 +952,26 @@ console.log(JSON.stringify([online, unknown, local, hosted, await open("PCB"), a
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_the_football_setting_picks_the_tables_and_a_link_to_a_player_the_nfl(
+def test_the_card_menu_names_a_general_group_only_while_one_is_open(tmp_path: Path) -> None:
+    kinds = TEMPLATE[TEMPLATE.index("const OWN =") : TEMPLATE.index("const statCatalogue")]
+    script = f"""const football = "nfl", TABLES = {{ has: () => true }};
+let columns = ["pff_position"];
+const columnNames = () => columns;
+{kinds}
+const names = open => cardMenu(open).map(([, name]) => name);
+const withPositions = [names("QB"), names("LB")];
+columns = [];
+console.log(JSON.stringify([...withPositions, names("QB")]));"""
+    general = {"Defensive linemen", "Linebackers", "Defensive backs"}
+    usual, open_group, without = run_script(script, tmp_path)
+    assert {"Quarterbacks", "PFF cornerbacks", "Kickers", "Punters", "Teams"} <= set(usual)
+    assert not general & set(usual) and not any("(" in name for name in usual)
+    assert set(open_group) - set(usual) == {"Linebackers"}
+    assert general <= set(without)  # no positions to show instead
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_football_setting_picks_the_tables_and_a_players_link_his_football(
     tmp_path: Path,
 ) -> None:
     pattern = TEMPLATE[TEMPLATE.index("const isCollegeTable") :].split("\n", 1)[0]
@@ -960,12 +979,13 @@ def test_the_football_setting_picks_the_tables_and_a_link_to_a_player_the_nfl(
 {template_functions("footballFor")}
 const tables = ["gold.college_player_season", "silver.college_players", "bronze.cfb_games",
   "bronze.pff_college_pbes", "gold.player_season", "bronze.pff_season_pbes", "bronze.nfl_players"];
-const chosen = [[null, ""], ["college", ""], ["college", "#tab=data"], ["college", "#player=1&role=QB"],
+const chosen = [[null, ""], ["college", ""], ["college", "#tab=data"], ["nfl", "#player=1&role=QB"],
+  ["college", "#player=00-0033873&role=QB"], ["college", "#player=KC&role=TEAM"],
   ["college", "#tab=leaderboard"], ["other", ""]].map(pair => footballFor(...pair));
 console.log(JSON.stringify([tables.map(isCollegeTable), chosen]));"""
     assert run_script(script, tmp_path) == [
         [True, True, True, True, False, False, False],
-        ["nfl", "college", "college", "nfl", "nfl", "nfl"],
+        ["nfl", "college", "college", "college", "nfl", "nfl", "college", "nfl"],
     ]
     # it filters the list before the shared page reads it, and lets go of it only after the tabs are chosen
     order = ["const otherTables", "const DATA =", "if (GAMES_TABLES.every", "TABLES.has ="]

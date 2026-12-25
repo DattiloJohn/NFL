@@ -86,8 +86,8 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/nflverse/` | Downloads and bronze load, the college box scores included |
 | `src/pff/` | PFF: API client, API download and load, CSV load |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
-| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players |
-| `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game |
+| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards |
+| `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game; `college_stability.py`: the same study for college |
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model |
 | `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`), and a test compares its models, settings and seed with `agreed_models.json` (`--accept` updates it after a change made on purpose); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
 | `src/notebooks/` | `NFLModel.ipynb`: the home-win model |
@@ -117,7 +117,7 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | Next Gen Stats | 2016 | |
 | PFR advanced (pressure) | 2018 | |
 | FTN charting | 2022 | |
-| College box scores, teams and schedule (`bronze.cfb_*`) | 2004 | ESPN. Only games with an FBS team; season totals start in 2008 (§5). Defensive lines are few before 2023 and are not used |
+| College box scores, teams and schedule (`bronze.cfb_*`) | 2004 | ESPN. Only games with an FBS team; season totals start in 2008 (§5). Defensive lines are few before 2023 and are used from 2024 |
 | PFF API, college season totals (`bronze.pff_college_*`) | 2014 | FBS and lower levels, bowls included. Local only, as below |
 | PFF CSV exports (four reports) | 2010 | Season totals, regular season. Local only: never committed, shared or hosted |
 | PFF API, week by week and season totals | 2006 | Local only, as above. 1994–2004 (not every year) hold the Super Bowl alone. Preseason is not loaded |
@@ -209,11 +209,33 @@ by name, team and season, only if one player fits one PFF id; the same rule give
 * PFF grades need `silver.players.pff_id`, which stays empty for players who are not in PFF's NFL
   reports under the same name (§4), so those show ESPN's totals alone.
 
+**College games** (`src/players/college_games.py`), ids as text, from 2008, bowls and playoffs included:
+
+* `silver.college_games` has a row per finished game, `silver.college_team_game` one per game and side
+  and `silver.college_player_game` one per game and player in the box score. All-star games are left out;
+  a postseason game takes the week after the last regular one.
+* Defense is NULL before 2024 (ESPN has it for about half of 2023's games and few before), and punts
+  inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles are not used.
+
 ## 6. Gold
 
 `gold.college_player_season` holds one row per FBS player, team and season from 2008: passing, rushing
 and receiving, **bowls and playoffs included**. College counts a sack as a carry with lost yards. The
 build fails unless it reproduces three published totals (Burrow 2019, Henry 2015, Smith 2020).
+
+**College cards** (`src/players/college_cards.py`), bowls and playoffs included, percentiles within the season
+against FBS players of the role or FBS teams:
+
+* `gold.college_player_season_card` (one row per season, role, player and statistic),
+  `gold.college_team_season` (record, points and yardage), `gold.college_team_season_card` and
+  `gold.college_card_statistics` (the list of statistics). `player_id` is ESPN's college id here, while in
+  `gold.college_player_season` it is the NFL id.
+* A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
+  together), DEF (from 2024, all defenders together), K and P. One player can have several.
+* Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
+  for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
+* The build fails unless it reproduces the published totals above and four team records (LSU 2019, Alabama
+  2020, Georgia 2022, Ohio State 2014).
 
 `gold.player_season` holds one row per player and **regular season**.
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
@@ -302,7 +324,8 @@ about 14 s to the gold build.
   CB, S: the season's value in `bronze.pff_week_defense_summary`, 2006 on) and `pff_percentile`, ranked
   within it. On the local card and leaderboard **PFF edge rushers**, interior linemen, off-ball
   linebackers, cornerbacks and safeties take the place of DL, LB and DB, which keep only the defenders
-  without a PFF position (all before 2006), still ranked against their whole group. The card's header
+  without a PFF position (all before 2006), still ranked against their whole group. The percentile card's menu
+  names a general group only while such a card is open; the leaderboard's always does. The card's header
   names the PFF position, and a season change or a link follows the player to his card. 542 of 14,936 qualified
   defender seasons since 2006 have none (2026-12-24). Being `pff_` columns, they are never hosted.
   Whole-season, so never a model feature for a game of that season.
@@ -423,11 +446,14 @@ affect the leaderboard. The table is shared (`28b_leaderboard.js` in sports-core
 Settings → **Football** picks **NFL** (the default) or **College**, on the public site too. It limits the
 tables the Explorer and Data tabs list, sets the title (NFL Analysis or College Football Analysis) and is
 saved in the browser. College tables are `bronze.cfb_*`, `bronze.pff_college_*` and `college_*` in silver and
-gold. Games, Percentile card, Leaderboard and Stat stability hold NFL numbers, so College has no such tabs, and
-a link to one of them or to a player switches to the NFL. A query can still name a table of the other one, and an
+gold. Both have the same tabs. College's Games, Percentile card, Leaderboard and Stat stability read
+`college_*` tables (§6): ESPN's box scores from 2008, bowls and playoffs included, with no PFF grades, EPA,
+snaps or betting lines. Its player page has the career grid, similar players, rolling trend and game log.
+A link to a card opens the football it is of (college ids are all digits); a link to a tab keeps the choice. A query can still name a table of the other one, and an
 NFL player keeps his College panel. Each choice keeps its own chart, query text, run history and joins. Saved
 queries and charts are also separate on the public site; the local server keeps one list for both. Code: `00a_nfl_or_college.js` and
-`29b_other_football.js` in `dashboards/nfl_analysis_page/scripts/`.
+`29b_other_football.js` in `dashboards/nfl_analysis_page/scripts/`; `29a_cards_and_games.js` serves both, and
+`29c_college_tabs.js` holds what only College shows.
 
 Settings → Theme includes Parchment (the default) and Parchment dark, which share one set of layout
 rules (`[data-theme^="parchment"]` in the shared page's `styles/3_theme_details.css`) and differ in colors.
@@ -440,7 +466,10 @@ warehouse, about 3 minutes and 4 GB of memory) and writes `dashboards/stat_stabi
 from the saved JSON. `build_nfl_analysis_dashboard` embeds the last built page in the **Stat
 stability** tab (an iframe that takes the parent page's colors, fonts, text size, headings, cards, fields and
 buttons, read from hidden sample controls, so every theme and setting applies to it); with no
-page the tab is left out. **The daily update does not rebuild it**; a second LaunchAgent does,
+page the tab is left out. The same command builds college's study, shown when Settings → Football is College
+(`src/analysis/college_stability.py`, `college_stability_dashboard.html` and `college_stability_data.json`):
+the college card's statistics, one game as one item, with the unfinished season left out of next-season
+results. `--study nfl` or `--study college` builds one. **The daily update does not rebuild it**; a second LaunchAgent does,
 Tuesdays at 8:00 Eastern (`config/com.nfl.weekly-stability.plist`, after Monday night's game):
 `python3 -m src.warehouse.weekly_update` recomputes the numbers, then rebuilds the page from the
 existing snapshot (`--reuse`). A step that finds the warehouse locked (the daily update or the PFF
@@ -498,7 +527,7 @@ against: the same stat, or any other. **Every stat** lists them all, by what the
 they can be trusted. **Show stats counted in** narrows the menus and that table and leaves the two
 chosen stats alone; **More choices** holds the way of measuring and the sample size shown. The page
 is shared (`page/stability` in sports-core); `dashboards/stat_stability_settings.js` holds what is
-football's: units, sections, the two stats shown first and the notes.
+the NFL's: units, sections, the two stats shown first and the notes (`college_stability_settings.js` for college).
 
 The numbers behind it:
 
@@ -737,10 +766,9 @@ without signing in**, and it has no "Ask AI" box. It does not host the betting p
 
 **No PFF data is hosted.** `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables, any `pff_` column, any card row whose
-`stat` starts with `pff_`, or those statistics on Stat stability (41 of 158 tables, 524 MB, on
-2026-12-22). The uploader reads only that folder and refuses while anything PFF is in it. The raw college files
-(`bronze.cfb_*`) stay out as well: of the college data, only `silver.college_players` and
-`gold.college_player_season` are public. A warehouse
+`stat` starts with `pff_`, or those statistics on Stat stability (50 of 204 tables, 536 MB, on
+2026-12-24). The uploader reads only that folder and refuses while anything PFF is in it. The raw college files
+(`bronze.cfb_*`) stay out as well: of the college data, the `college_*` tables of silver and gold are public. A warehouse
 copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
 of at most 2e-15 in three EPA and win-probability columns, identical percentiles).
 

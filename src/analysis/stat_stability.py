@@ -109,6 +109,10 @@ SEASON_TARGETS: Final[dict[Entity, str]] = {
     "team": "point_difference",
 }
 """The outcome each entity's stats are also compared with a season later."""
+SEASONS_SQL: Final[str] = (
+    "SELECT DISTINCT season FROM silver.games WHERE played AND NOT is_playoffs ORDER BY 1"
+)
+"""The seasons the study covers."""
 NEXT_GAMES_HORIZON: Final[int] = 8
 NEXT_GAMES_WINDOWS: Final[tuple[int, ...]] = (1, 2, 3, 4, 6, 8)
 """Games a window spans and games predicted; K + 8 = 16 fits every season of 16 or 17 games."""
