@@ -29,6 +29,9 @@ from src.nflverse.sources import SOURCES
 from src.pff.api_load import TABLES as PFF_API_TABLES
 from src.pff.load_bronze import EXPORTS, GRAIN
 from src.players.college import build_college_player_season, build_college_players
+from src.players.college_cards import build_college_cards
+from src.players.college_games import build_college_games
+from src.players.college_pff import build_college_pff_links, build_college_stat_cards
 from src.players.season_cards import build_gold
 from src.warehouse.database import connect
 from src.warehouse.silver import build_silver
@@ -38,8 +41,13 @@ logger = get_logger(__name__)
 
 BuiltLayer = Literal["silver", "gold"]
 LAYER_BUILDERS: Final[dict[BuiltLayer, tuple[Callable[[duckdb.DuckDBPyConnection], None], ...]]] = {
-    "silver": (build_silver, build_college_players),
-    "gold": (build_gold, build_college_player_season),
+    "silver": (build_silver, build_college_players, build_college_games, build_college_pff_links),
+    "gold": (
+        build_gold,
+        build_college_player_season,
+        build_college_cards,
+        build_college_stat_cards,
+    ),
 }
 
 DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
@@ -55,6 +63,11 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "silver.injuries": (),
     "silver.depth_charts": (),
     "silver.college_players": ("athlete_id",),
+    "silver.college_games": ("game_id",),
+    "silver.college_team_game": ("game_id", "team"),
+    "silver.college_player_game": ("game_id", "team", "player_id"),
+    "silver.college_pff_teams": ("franchise_id",),
+    "silver.college_pff_players": ("season", "player_id"),
     "gold.player_season": ("season", "player_id"),
     "gold.player_season_card": ("season", "player_id", "stat"),
     "gold.card_statistics": ("role", "stat"),
@@ -64,6 +77,13 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "gold.team_stat_card": ("season", "team", "stat_group", "stat"),
     "gold.stat_catalogue": ("role", "stat_group", "stat"),
     "gold.college_player_season": ("season", "athlete_id", "team_id"),
+    "gold.college_player_season_card": ("season", "role", "player_id", "stat"),
+    "gold.college_team_season": ("season", "team"),
+    "gold.college_team_season_card": ("season", "team", "stat"),
+    "gold.college_card_statistics": ("role", "stat"),
+    "gold.college_player_stat_card": ("season", "role", "player_id", "stat_group", "stat"),
+    "gold.college_team_stat_card": ("season", "team", "stat_group", "stat"),
+    "gold.college_stat_catalogue": ("role", "stat_group", "stat"),
 }
 """Every silver and gold table and the columns identifying one row (none where no key exists)."""
 OPTIONAL_GRAINS: Final[dict[str, tuple[str, ...]]] = {

@@ -121,13 +121,20 @@ def template_functions(*names: str) -> str:
     return "\n".join(sources)
 
 
-def position_kind_helpers() -> str:
-    """The page's position kinds and the helpers its card queries read them with."""
+def position_kind_helpers(own: str = "", roles: str = "{}") -> str:
+    """The page's position kinds and the helpers its card queries read them with.
+
+    ``own`` is ``college_`` for college, and ``roles`` the kinds of player with a main card.
+    """
     start = TEMPLATE.index("const POSITION_KINDS")
-    lines = TEMPLATE[start : TEMPLATE.index("\n", TEMPLATE.index("const playerCardTable")) + 1]
+    lines = TEMPLATE[start : TEMPLATE.index("const ID_SHAPE")]
     kinds = lines[: lines.index("/** Where the positions come from")]
-    roles = "const CARD_ROLES = {}, MORE_ROLES = {};\n"
-    return roles + kinds + lines[lines.index("const CARD_KINDS") :]
+    tables = "".join(
+        TEMPLATE[at : TEMPLATE.index("\n", at) + 1]
+        for at in (TEMPLATE.index("const CARD_TABLES ="), TEMPLATE.index("const STAT_TABLES ="))
+    )
+    constants = f'const OWN = "{own}", CARD_ROLES = {roles}, MORE_ROLES = {{}};\n'
+    return constants + tables + kinds + lines[lines.index("const positionNames") :]
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -894,6 +901,39 @@ console.log(JSON.stringify([read("P", rows), read("TEAM", rows).length, Object.k
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_college_position_keeps_the_role_it_is_of(tmp_path: Path) -> None:
+    """A cornerback has the defender's card and page; without PFF's tables there are no positions."""
+    helpers = position_kind_helpers("college_", '{ REC: "Receiver", DEF: "Defender" }')
+    script = f"""{helpers}async {template_functions("availableRole", "cardSql")}
+let source = "pff";
+const positionSource = () => source, hasStatCards = () => Boolean(source), hasMainCard = role => role !== "TEAM";
+let rows = [{{ role: "REC", position: "TE" }}], asked = "";
+const snapshotRows = async sql => {{ asked = sql; return rows; }};
+const open = (role, season) => availableRole({{ role, player: "1", season }});
+const local = [await open("REC", 2024), await open("REC", 2010), await open("QB", 2024)];
+await open("PCB", 2024);
+local.push(asked.includes("role = 'DEF'") && asked.includes("gold.college_player_season_card"));
+const sql = cardSql({{ role: "PCB", season: 2024, player: "1" }});
+rows = [{{ role: "DEF", position: null }}];
+local.push(await open("PCB", 2024), Object.keys(CARD_KINDS), mainCardTable("QB"));
+source = undefined; rows = [];
+console.log(JSON.stringify([local, sql, [await open("PTE", 2024), roleFilter("REC"), mainCardTable("REC")]]));"""
+    local, sql, public = run_script(script, tmp_path)
+    assert local == [
+        "PTE",
+        "REC",  # PFF's college reports start in 2014
+        "QB",
+        True,
+        "DEF",
+        ["PWR", "PTE", "REC", "PED", "PDI", "PLB", "PCB", "PS", "DEF", "TEAM"],
+        "gold.college_player_season_card",
+    ]
+    assert "s.role = 'DEF'" in sql and "c.pff_position = 'CB'" in sql
+    assert "gold.college_card_statistics" in sql and "gold.college_stat_catalogue" in sql
+    assert public == ["REC", "role = 'REC'", "gold.college_player_season_card"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_an_age_is_todays_and_the_birth_date_reads_month_day_year(tmp_path: Path) -> None:
     script = f"""const ZONE = "America/New_York";
 {template_functions("ageToday")}
@@ -952,7 +992,26 @@ console.log(JSON.stringify([online, unknown, local, hosted, await open("PCB"), a
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_the_football_setting_picks_the_tables_and_a_link_to_a_player_the_nfl(
+def test_the_card_menu_names_a_general_group_only_while_one_is_open(tmp_path: Path) -> None:
+    kinds = TEMPLATE[TEMPLATE.index("const OWN =") : TEMPLATE.index("const statCatalogue")]
+    script = f"""const football = "nfl", TABLES = {{ has: () => true }};
+let columns = ["pff_position"];
+const columnNames = () => columns;
+{kinds}
+const names = open => cardMenu(open).map(([, name]) => name);
+const withPositions = [names("QB"), names("LB")];
+columns = [];
+console.log(JSON.stringify([...withPositions, names("QB")]));"""
+    general = {"Defensive linemen", "Linebackers", "Defensive backs"}
+    usual, open_group, without = run_script(script, tmp_path)
+    assert {"Quarterbacks", "PFF cornerbacks", "Kickers", "Punters", "Teams"} <= set(usual)
+    assert not general & set(usual) and not any("(" in name for name in usual)
+    assert set(open_group) - set(usual) == {"Linebackers"}
+    assert general <= set(without)  # no positions to show instead
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_football_setting_picks_the_tables_and_a_players_link_his_football(
     tmp_path: Path,
 ) -> None:
     pattern = TEMPLATE[TEMPLATE.index("const isCollegeTable") :].split("\n", 1)[0]
@@ -960,12 +1019,13 @@ def test_the_football_setting_picks_the_tables_and_a_link_to_a_player_the_nfl(
 {template_functions("footballFor")}
 const tables = ["gold.college_player_season", "silver.college_players", "bronze.cfb_games",
   "bronze.pff_college_pbes", "gold.player_season", "bronze.pff_season_pbes", "bronze.nfl_players"];
-const chosen = [[null, ""], ["college", ""], ["college", "#tab=data"], ["college", "#player=1&role=QB"],
+const chosen = [[null, ""], ["college", ""], ["college", "#tab=data"], ["nfl", "#player=1&role=QB"],
+  ["college", "#player=00-0033873&role=QB"], ["college", "#player=KC&role=TEAM"],
   ["college", "#tab=leaderboard"], ["other", ""]].map(pair => footballFor(...pair));
 console.log(JSON.stringify([tables.map(isCollegeTable), chosen]));"""
     assert run_script(script, tmp_path) == [
         [True, True, True, True, False, False, False],
-        ["nfl", "college", "college", "nfl", "nfl", "nfl"],
+        ["nfl", "college", "college", "college", "nfl", "nfl", "college", "nfl"],
     ]
     # it filters the list before the shared page reads it, and lets go of it only after the tabs are chosen
     order = ["const otherTables", "const DATA =", "if (GAMES_TABLES.every", "TABLES.has ="]

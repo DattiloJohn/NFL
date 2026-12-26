@@ -186,6 +186,37 @@ PFF_LABELS: Final[Mapping[str, str]] = {
 }
 """Labels PFF sends for columns whose label says more than the name does."""
 
+_KICK_RANGES: Final[Mapping[str, str]] = {
+    "one": "1-19 yards", "twenty": "20-29 yards", "thirty": "30-39 yards",
+    "forty": "40-49 yards", "fifty": "50+ yards",
+}  # fmt: skip
+READABLE: Final[Mapping[str, str]] = {
+    **{
+        f"{name}_{part}": f"{words}, {distance}"
+        for name, distance in _KICK_RANGES.items()
+        for part, words in (
+            ("attempts", "field goal attempts"),
+            ("made", "field goals made"),
+            ("percent", "field goal %"),
+        )
+    },
+    "pat_attempts": "extra point attempts",
+    "pat_made": "extra points made",
+    "pat_percent": "extra point %",
+    "yco_attempt": "yards after contact per attempt",
+    "elu_rush_mtf": "missed tackles forced on runs (in the elusive rating)",
+    "elu_recv_mtf": "missed tackles forced on receptions (in the elusive rating)",
+    "elu_yco": "yards after contact (in the elusive rating)",
+    "avg_ttt_attempts": "average time to throw on attempts",
+    "avg_ttt_sacks": "average time to the sack",
+    "avg_ttt_scrambles": "average time to the scramble",
+    "downeds": "punts downed",
+    "prp": "pass rush productivity",
+    "lhs_prp": "pass rush productivity from the left side",
+    "rhs_prp": "pass rush productivity from the right side",
+}
+"""Names whose words say too little by themselves."""
+
 ABBREVIATIONS: Final[Mapping[str, str]] = {
     "epa": "EPA", "qb": "QB", "yac": "YAC", "los": "line of scrimmage", "war": "wins above replacement",
     "waa": "wins above average", "oe": "over expected", "pct": "%", "td": "touchdown", "tds": "touchdowns",
@@ -239,6 +270,11 @@ GRADE_AREAS: Final[Mapping[str, str]] = {
     "overall_tackle": "tackling, overall",
     "offense_penalty": "offensive penalties",
     "defense_penalty": "defensive penalties",
+    "fgep_kicker": "field goal and extra point kicking",
+    "fgep_offense": "blocking on field goals and extra points",
+    "fgep_defense": "rushing field goals and extra points",
+    "kickoff_kicker": "kickoffs",
+    "punter": "punting",
 }
 
 
@@ -295,6 +331,8 @@ def _measure(name: str) -> str:
     """What a column without splits measures."""
     if name in PFF_LABELS:
         return PFF_LABELS[name]
+    if name in READABLE:
+        return READABLE[name]
     if name.endswith("_rank_of"):
         return f"number of players ranked on {_measure(name.removesuffix('_rank_of'))}"
     if name.endswith("_rank"):

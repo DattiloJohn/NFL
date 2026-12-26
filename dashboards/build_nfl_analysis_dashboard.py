@@ -47,8 +47,11 @@ LOOK: Final[PageLook] = PageLook(
 )
 OWN_PAGE_FILES: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_page"
 """What the page has besides the shared one."""
-STABILITY_PAGE: Final[Path] = DASHBOARD_DIRECTORY / "stat_stability_dashboard.html"
-"""The stability dashboard's last built page (``build_stat_stability_dashboard``), shown in its tab."""
+STABILITY_PAGES: Final[tuple[Path, ...]] = (
+    DASHBOARD_DIRECTORY / "stat_stability_dashboard.html",
+    DASHBOARD_DIRECTORY / "college_stability_dashboard.html",
+)
+"""The last built stability pages (``build_stat_stability_dashboard``), the NFL's and college's."""
 PAGE: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_dashboard.html"
 MANIFEST: Final[Path] = DASHBOARD_DIRECTORY / "nfl_analysis_data.json"
 PARQUET_FOLDER: Final[str] = "nfl_analysis_parquet"
@@ -108,6 +111,7 @@ class Manifest(_Frozen):
     built: str
     folder: str
     games_through: str
+    college_games_through: str = ""
     total_bytes: int
     tables: list[TableEntry]
     left_out: list[LeftOut] = []
@@ -236,12 +240,16 @@ def export_snapshot() -> Manifest:
         latest = connection.execute(
             "SELECT max(game_date) FROM silver.games WHERE played"
         ).fetchone()
+        latest_college = connection.execute(
+            "SELECT strftime(max(game_date), '%m/%d/%Y') FROM silver.college_games"
+        ).fetchone()
     if latest is None or latest[0] is None:
         raise RuntimeError("silver.games holds no played game: build the warehouse first")
     return Manifest(
         built=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         folder=PARQUET_FOLDER,
         games_through=latest[0].strftime("%m/%d/%Y"),
+        college_games_through=(latest_college and latest_college[0]) or "",
         total_bytes=sum(table.bytes for table in tables),
         tables=tables,
         left_out=left_out,
@@ -262,10 +270,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         manifest = export_snapshot()
         MANIFEST.write_text(manifest.model_dump_json(), encoding="utf-8")
-    stability = STABILITY_PAGE.read_text(encoding="utf-8") if STABILITY_PAGE.exists() else None
-    if stability is None:
-        logger.warning("%s is missing: the Stat stability tab is left out", STABILITY_PAGE.name)
-    PAGE.write_text(render_page(template(), manifest, stability), encoding="utf-8")
+    stability = [
+        path.read_text(encoding="utf-8") if path.exists() else None for path in STABILITY_PAGES
+    ]
+    for path, page in zip(STABILITY_PAGES, stability, strict=True):
+        if page is None:
+            logger.warning("%s is missing: its Stat stability tab is left out", path.name)
+    PAGE.write_text(render_page(template(), manifest, *stability), encoding="utf-8")
     logger.info(
         "wrote %s: %d tables, %.0f MB", PAGE.name, len(manifest.tables), manifest.total_bytes / 1e6
     )

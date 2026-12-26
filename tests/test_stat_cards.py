@@ -46,6 +46,10 @@ FRANCHISES = "SELECT 1 AS team_id, 'KC' AS team"
         ("punt_muffed_returns", False, "", "lower"),
         ("attempts_with_hangtime", False, "punt", "neutral"),
         ("total_hangtime", False, "punt", "neutral"),
+        ("yards", False, "punt", "neutral"),
+        ("fair_catches", False, "punt", "higher"),
+        ("fair_catches", False, "", "neutral"),
+        ("avg_ttt_sacks", False, "", "neutral"),
         ("average_hangtime", False, "punt", "higher"),
         ("out_of_bounds", False, "punt", "neutral"),
         ("out_of_bounds", False, "kickoff", "lower"),
@@ -286,7 +290,9 @@ def test_defenders_are_also_ranked_within_their_pff_position(
 ) -> None:
     for player, position, sacks in (("end", "DL", 2.0), ("backer", "LB", 1.0)):
         add_week(connection, 2024, 1, player, position, position, def_sacks=sacks)
-    connection.execute("INSERT INTO silver.players VALUES ('end', NULL, '1'), ('backer', NULL, '2')")
+    connection.execute(
+        "INSERT INTO silver.players VALUES ('end', NULL, '1'), ('backer', NULL, '2')"
+    )
     connection.execute(
         "CREATE TABLE bronze.pff_week_defense_summary AS "
         "SELECT 2024 AS season, * FROM (VALUES (1, 'ED'), (2, 'ED')) AS t(player_id, position)"
@@ -332,12 +338,19 @@ def test_defenders_have_a_public_position_from_2024(connection: duckdb.DuckDBPyC
 def test_kickers_and_punters_open_with_their_rates(connection: duckdb.DuckDBPyConnection) -> None:
     for column in ("fg_made_40_49", "fg_missed_40_49", "pt_yards", "pt_net_yards"):
         connection.execute(f"ALTER TABLE bronze.nfl_player_week_stats ADD COLUMN {column} DOUBLE")
-    connection.execute("ALTER TABLE bronze.nfl_player_week_stats ADD COLUMN fg_blocked_list VARCHAR")
+    connection.execute(
+        "ALTER TABLE bronze.nfl_player_week_stats ADD COLUMN fg_blocked_list VARCHAR"
+    )
     for week in (1, 2):
         add_week(connection, 2024, week, "boot", "K", "SPEC", fg_made=2, fg_att=4,
                  fg_made_40_49=2, fg_missed_40_49=1)  # fmt: skip
         add_week(connection, 2024, week, "leg", "P", "SPEC", pt_att=week, pt_yards=45 * week,
                  pt_net_yards=30 * week + 3)  # fmt: skip
+    connection.execute("INSERT INTO silver.players VALUES ('leg', NULL, '7')")
+    connection.execute(
+        "CREATE TABLE bronze.pff_season_punting_summary AS SELECT 2024 AS season, 'REG' AS span, "
+        "1 AS franchise_id, 7 AS player_id, 20 AS returns, 9 AS downeds, 900 AS yards"
+    )
     # one of the two blocked kicks was from the 40s
     connection.execute(
         "UPDATE bronze.nfl_player_week_stats SET fg_blocked_list = '44;52' "
@@ -358,3 +371,12 @@ def test_kickers_and_punters_open_with_their_rates(connection: duckdb.DuckDBPyCo
         "FROM gold.stat_catalogue WHERE role IN ('K', 'P') GROUP BY role ORDER BY role"
     ).fetchall()
     assert first == [("K", "Rates", 1), ("P", "Rates", 0)]
+    # what the other side does with a punt counts against the punter in PFF's table as well
+    directions = connection.execute(
+        "SELECT stat, direction FROM gold.stat_catalogue WHERE stat LIKE 'pff_punting%' ORDER BY stat"
+    ).fetchall()
+    assert directions == [
+        ("pff_punting_summary__downeds", "higher"),
+        ("pff_punting_summary__returns", "lower"),
+        ("pff_punting_summary__yards", "neutral"),
+    ]

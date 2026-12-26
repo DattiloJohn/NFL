@@ -1,9 +1,10 @@
-"""The copy of NFL Analysis that may be hosted: the local snapshot without PFF's subscription data.
+"""The copy of NFL Analysis that may be hosted: the local snapshot with no PFF data but the College cards'.
 
 Reads the built local dashboard (manifest, Parquet files, stability data) and writes
-``dashboards/hosted_site/``, which is the only folder ``publish_hosted`` uploads. Everything PFF is
-left out: the ``bronze.pff_*`` tables, every ``pff_`` column, every card row whose ``stat`` starts
-with ``pff_`` and those statistics on the Stat stability page. The game-by-game college files
+``dashboards/hosted_site/``, which is the only folder ``publish_hosted`` uploads. PFF's college
+statistics and positions in the ``PUBLIC_PFF`` tables are hosted. Everything else of PFF's is left
+out: the ``bronze.pff_*`` tables, every other ``pff_`` column and card row whose ``stat`` starts
+with ``pff_``, and those statistics on the Stat stability page. The game-by-game college files
 (``bronze.cfb_*``) stay out too: only the season totals made from them are hosted. A rebuild of the warehouse without
 PFF's tables gave the same remaining values (checked 2026-12-22, README §13). The local files are
 never changed.
@@ -30,23 +31,28 @@ logger = get_logger(__name__)
 
 HOSTED_DIRECTORY: Final[Path] = DASHBOARD_DIRECTORY / "hosted_site"
 PFF_PREFIX: Final[str] = "pff_"
-LOCAL_TABLES: Final[tuple[str, ...]] = ("bronze.cfb_",)
-"""How the names of the tables never hosted start, besides PFF's."""
+LOCAL_TABLES: Final[tuple[str, ...]] = ("bronze.cfb_", "silver.college_pff_")
+"""How the names of the tables never hosted start, besides ``pff_``: raw college games and PFF's ids."""
+PUBLIC_PFF: Final[frozenset[str]] = frozenset(
+    f"gold.college_{name}"
+    for name in ("player_season_card", "player_stat_card", "team_stat_card", "stat_catalogue")
+)
+"""The only tables hosted with their PFF columns and statistics: the College cards and leaderboard."""
 PFF_STAT: Final[str] = "stat LIKE 'pff!_%' ESCAPE '!'"
 
 
 def is_local_table(table: str) -> bool:
-    """Whether ``schema.name`` stays on this computer: PFF's own data, or raw college games."""
+    """Whether ``schema.name`` stays on this computer: PFF's own tables and ids, or raw college games."""
     return table.split(".")[1].startswith(PFF_PREFIX) or table.startswith(LOCAL_TABLES)
 
 
 def filtered_table(
     connection: duckdb.DuckDBPyConnection, entry: local.TableEntry, source: Path, target: Path
 ) -> local.TableEntry:
-    """Write ``entry``'s file to ``target`` without PFF columns and card rows, and describe it."""
+    """Write ``entry``'s file to ``target`` as it may be hosted, and describe it."""
     kept = [column for column in entry.columns if not column.name.startswith(PFF_PREFIX)]
     card_rows = any(column.name == "stat" for column in kept)
-    if len(kept) == len(entry.columns) and not card_rows:
+    if entry.table in PUBLIC_PFF or (len(kept) == len(entry.columns) and not card_rows):
         os.link(source, target)  # nothing to take out; the local files are replaced, never edited
         return entry
     selected = ", ".join(local.quoted(column.name) for column in kept)
@@ -99,9 +105,13 @@ def without_pff_stats(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def hosted_page(manifest: local.Manifest, stability_page: str) -> str:
-    """The dashboard page for ``manifest`` with ``stability_page`` in its tab."""
-    return render_page(local.template(), manifest, stability_page)
+def hosted_page(manifest: local.Manifest, directory: Path) -> str:
+    """The dashboard page for ``manifest`` with the stability pages of ``directory`` in its tab."""
+    pages = [
+        (directory / study.page.name).read_text(encoding="utf-8")
+        for study in (stability.NFL, stability.COLLEGE)
+    ]
+    return render_page(local.template(), manifest, *pages)
 
 
 def pff_left(directory: Path) -> list[str]:
@@ -112,6 +122,8 @@ def pff_left(directory: Path) -> list[str]:
     found = [entry.table for entry in manifest.tables if is_local_table(entry.table)]
     with duckdb.connect() as connection:
         for entry in manifest.tables:
+            if entry.table in PUBLIC_PFF:
+                continue
             for name in entry.files:
                 rows = f"FROM read_parquet('{directory / manifest.folder / name}')"
                 columns = [r[0] for r in connection.execute(f"DESCRIBE SELECT * {rows}").fetchall()]
@@ -120,11 +132,13 @@ def pff_left(directory: Path) -> list[str]:
                     counted = connection.execute(f"SELECT count(*) {rows} WHERE {PFF_STAT}")
                     if counted.fetchone() != (0,):
                         found.append(f"{name}: card rows of PFF statistics")
-    stability_page = (directory / stability.PAGE.name).read_text(encoding="utf-8")
-    if "pff" in stability_page.lower():
-        found.append("the Stat stability page names PFF")
+    found += [
+        f"{study.page.name} names PFF"
+        for study in stability.STUDIES.values()
+        if "pff" in (directory / study.page.name).read_text(encoding="utf-8").lower()
+    ]
     page = (directory / local.PAGE.name).read_text(encoding="utf-8")
-    if page != hosted_page(manifest, stability_page):
+    if page != hosted_page(manifest, directory):
         found.append("the page was not made from this manifest and template: rebuild")
     return found
 
@@ -134,24 +148,25 @@ def build(directory: Path = HOSTED_DIRECTORY) -> local.Manifest:
 
     Raises:
         FileNotFoundError: If the local page or stability data was never built.
-        RuntimeError: If anything PFF is still in the result.
+        RuntimeError: If anything local-only is still in the result.
     """
     directory.mkdir(exist_ok=True)
     manifest = local.Manifest.model_validate_json(local.MANIFEST.read_text(encoding="utf-8"))
     manifest = filtered_snapshot(
         manifest, DASHBOARD_DIRECTORY / manifest.folder, directory / manifest.folder
     )
-    numbers = json.loads(stability.DATA_FILE.read_text(encoding="utf-8"))
-    stability_page = stability.page_html(without_pff_stats(numbers))
-    (directory / stability.PAGE.name).write_text(stability_page, encoding="utf-8")
+    for study in stability.STUDIES.values():
+        numbers = json.loads(study.data_file.read_text(encoding="utf-8"))
+        stability_page = stability.page_html(without_pff_stats(numbers), study)
+        (directory / study.page.name).write_text(stability_page, encoding="utf-8")
     (directory / local.MANIFEST.name).write_text(manifest.model_dump_json(), encoding="utf-8")
-    page = hosted_page(manifest, stability_page)
+    page = hosted_page(manifest, directory)
     (directory / local.PAGE.name).write_text(page, encoding="utf-8")
     found = pff_left(directory)
     if found:
         raise RuntimeError(f"local-only data is still in the hosted copy: {found[:10]}")
     logger.info(
-        "wrote %s: %d tables, %.0f MB, no PFF data",
+        "wrote %s: %d tables, %.0f MB, PFF data for college only",
         directory.name,
         len(manifest.tables),
         manifest.total_bytes / 1e6,
