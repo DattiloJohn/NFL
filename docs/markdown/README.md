@@ -808,7 +808,8 @@ its raw college tables (so the public College panel has no PFF grades) and all N
 `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables and, outside `PUBLIC_PFF`, any `pff_` column or
 card row whose `stat` starts with `pff_`, or those statistics on Stat stability.
-The uploader reads only that folder and refuses while any other PFF data is in it. The raw college files
+The uploader reads only that folder and refuses while any other PFF data is in it. It sends only the files
+whose bytes changed and copies the rest inside the bucket from the live version. The raw college files
 (`bronze.cfb_*`) stay out as well: of the college data, the `college_*` tables of silver and gold are public. A warehouse
 copy rebuilt without PFF's tables gave the same remaining gold and silver values (2026-12-22: differences
 of at most 2e-15 in three EPA and win-probability columns, identical percentiles).
