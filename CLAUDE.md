@@ -12,3 +12,8 @@ Update it when a source, table, definition or command changes.
 - PFF data is a paid subscription. It is in the local warehouse, snapshot and dashboard, so those
   files are not to be shared; keep it out of git and anything hosted (`bronze.pff_` marks it, and in gold the `pff_*` columns of `player_season` and `team_season` and the card rows whose `stat` starts with `pff_`).
 - Do not push, host or schedule anything without asking.
+- **Tests:** while editing, run only the test files your change affects. Run the full suite once on the
+  final state, before a commit or PR, and again if the code changes after that.
+- **Heavy jobs:** `NFL_N_JOBS` caps one process, not the Mac (8 cores, 16 GB). Run one model search,
+  notebook run or warehouse rebuild at a time across all sessions and projects; check with `uptime` and
+  `ps` first. If two must overlap, give each `NFL_N_JOBS=2`.
