@@ -69,10 +69,10 @@ ENTITY_LABELS: Final[dict[str, str]] = {
 ENTITIES: Final[tuple[str, ...]] = tuple(ENTITY_LABELS)
 UNIT_LABELS: Final[dict[str, str]] = {"game": "Games"}
 SEASON_TARGETS: Final[dict[str, str]] = {
-    "qb": "passing_efficiency",
-    "rb": "scrimmage_yards_per_game",
+    "qb": "passer_rating",
+    "rb": "rushing_yards_per_game",
     "rec": "receiving_yards_per_game",
-    "def": "tackles_per_game",
+    "def": "tackles",
     "k": "fg_pct",
     "p": "yards_per_punt",
     "team": "point_difference_per_game",

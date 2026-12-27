@@ -13,6 +13,7 @@ from src.players.college_cards import (
     CARD_STATS,
     GAME_STATS,
     NOT_HELD,
+    TEAM_YARDAGE,
     card_catalogue,
     player_season_card_select,
     stats_of,
@@ -246,7 +247,6 @@ def test_card_values_of_a_season(connection: duckdb.DuckDBPyConnection) -> None:
     )
     assert (values["passing_yards"], values["passing_yards_per_game"]) == (750, 250)
     # NCAA: (8.4 * 250 + 330 * 2 + 100 * 20 - 200 * 1) / 30
-    assert values["passing_efficiency"] == pytest.approx(152)
 
 
 OTHER_LABELS = {
@@ -457,11 +457,21 @@ def test_conference_games_before_espn_marks_them(connection: duckdb.DuckDBPyConn
     ]
 
 
-def test_a_teams_interceptions_are_not_named_as_allowed() -> None:
-    labels = {entry.stat: (entry.label, entry.direction) for entry in stats_of("TEAM")}
-    assert labels["offense_interceptions_per_game"] == ("Interceptions thrown per game", "lower")
-    assert labels["defense_interceptions_per_game"] == ("Interceptions made per game", "higher")
-    assert labels["defense_yards_per_game"] == ("Yards per game allowed", "lower")
+def test_the_card_has_nothing_the_nfl_leaderboard_lacks() -> None:
+    """Quarterbacks, backs and receivers; the returns are in the NFL's box score statistics."""
+    nfl = {
+        ("REC" if role in ("WR", "TE") else role, entry.label.split(" (")[0])
+        for entry in ALL_STATS
+        for role in entry.roles
+    }
+    extra = {
+        (role, entry.stat)
+        for role in ("QB", "RB", "REC")
+        for entry in stats_of(role)
+        if entry.section != "Returns" and (role, entry.label.split(" (")[0]) not in nfl
+    }
+    assert not extra
+    assert not {entry.stat for entry in TEAM_YARDAGE} & {entry.stat for entry in CARD_STATS}
 
 
 def test_the_study_offers_what_the_page_builder_reads_from_the_nfl_one() -> None:

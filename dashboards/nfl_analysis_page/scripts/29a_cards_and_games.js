@@ -49,6 +49,8 @@ const view = { role: "QB", season: null, player: null, panel: "grid", stat: "", 
 // ---- statistic sets: the main card (gold.*_season_card), and every other statistic in the long tables (gold.*_stat_card)
 const STAT_TABLES = ["player_stat_card", "team_stat_card", "stat_catalogue"].map(name => `gold.${OWN}${name}`);   // college's are all PFF's
 const hasStatCards = () => STAT_TABLES.every(t => TABLES.has(t));
+/** Whether PFF's sets are shown whole: on the local NFL page. College and the public pages have the chosen statistics only. */
+const showsEverySet = () => !OWN && positionSource() === "pff";
 const hasPlayerPage = role => Object.hasOwn(CARD_ROLES, baseRole(role));
 const hasMainCard = role => hasPlayerPage(role) || role === "TEAM";
 const plural = name => name.endsWith("man") ? `${name.slice(0, -3)}men` : name.endsWith("y") ? `${name.slice(0, -1)}ies` : `${name}s`;
@@ -85,9 +87,14 @@ const PFF_PICKS = OWN ? {   // as the NFL's; what is missing here has a row of i
     pff_punting_summary__inside_twenties: "Punts inside the 20" },
 };
 
+const picksOf = role => PFF_PICKS[role] ?? PFF_PICKS[baseRole(role)] ?? {};
+/** SQL that keeps, of the long tables, the box score and the position's chosen PFF statistics. */
+const picksOnly = role => showsEverySet() ? ""
+  : ` AND (c.stat_group = 'box' OR c.stat IN (${Object.keys(picksOf(role)).map(stat => `'${stat}'`).join(", ") || "NULL"}))`;
+
 /** The card's rows with the chosen PFF statistics moved up, after the main card's own and before the long tables'. */
 function picksFirst(role, rows) {
-  const names = PFF_PICKS[role] ?? PFF_PICKS[baseRole(role)] ?? {}, order = Object.keys(names);
+  const names = picksOf(role), order = Object.keys(names);
   return rows.map(r => Object.hasOwn(names, r.stat) ? { ...r, label: names[r.stat], section: "PFF", sort_order: 900 + order.indexOf(r.stat) } : r)
     .sort((a, b) => a.sort_order - b.sort_order);
 }
@@ -142,7 +149,7 @@ const seasonsOf = role => baseRole(role) === "DEF" ? collegeDefenseSeasons()
   `SELECT DISTINCT season FROM ${STAT_TABLES[0]} WHERE ${roleFilter(role)} AND stat_group = 'box' ORDER BY season DESC`).then(rows => rows.map(r => r.season)));
 
 // the statistic whose leaders come first in the picker of a position without a main card
-const HEADLINE = OWN ? { QB: "total_yards", RB: "scrimmage_yards", REC: "receiving_yards", DEF: "tackles", K: "kicking_points", P: "punt_yards" }
+const HEADLINE = OWN ? { QB: "passing_yards", RB: "rushing_yards", REC: "receiving_yards", DEF: "tackles", K: "fg_made", P: "punt_yards" }
   : { DL: "def_sacks", LB: "def_sacks", DB: "def_pass_defended", K: "fg_made", P: "pt_yards" };
 
 /** The names the picker offers: players of a position, or the season's teams (their team code stands in for the id). */
@@ -286,7 +293,7 @@ function cardSql({ role, season, player }) {
     SELECT ${columns}, c.qualified, CASE WHEN s.stat_group = 'box' THEN s.section ELSE s.group_label || ' · ' || s.section END AS section,
       1000 + s.sort_order AS sort_order
     FROM ${team ? STAT_TABLES[1] : playerCardTable(role)} c JOIN ${STAT_TABLES[2]} s ON s.role = '${baseRole(role)}' AND s.stat_group = c.stat_group AND s.stat = c.stat
-    WHERE ${whose}`;
+    WHERE ${whose}${picksOnly(role)}`;
   return `SELECT * FROM (${[hasMainCard(role) && main, hasStatCards() && others].filter(Boolean).join(" UNION ALL ")}) ORDER BY sort_order`;
 }
 
@@ -434,12 +441,22 @@ $("pc-body").addEventListener("focusout", () => { tip.hidden = true; });
 // The table itself is the shared leaderboard (sports-core's 28b_leaderboard.js); this says where the cards are.
 const cardCatalogue = () => cached("card_statistics", () => snapshotRows(`SELECT * FROM gold.${OWN}card_statistics ORDER BY role, sort_order`));
 
-/** A card kind's statistics in the card's order: the main card's, then the long tables', PFF's under the name of their set. */
+const testingCatalogue = () => cached("testing_catalogue", () => snapshotRows(`SELECT stat, label, direction, number_format,
+    CASE WHEN starts_with(stat, 'combine_') THEN 'NFL Combine (2021: pro days)' ELSE section END AS section
+  FROM ${TESTING_TABLE} GROUP BY ALL ORDER BY min(sort_order)`));
+
+/** A card kind's statistics: the main card's, the box score's, the chosen PFF ones and athletic testing, then (local NFL page)
+ *  every other PFF statistic under the name of its set. */
 async function leaderStats(role) {
   const own = rows => rows.filter(s => s.role === baseRole(role));
-  const [main, others] = await Promise.all([hasMainCard(role) ? cardCatalogue() : [], hasStatCards() ? statCatalogue() : []]);
-  return [...own(main),
-    ...own(others).map(s => s.stat_group === "box" ? s : { ...s, section: `${s.group_label} · ${s.section}`, more: true })];
+  const names = picksOf(role), isPick = s => Object.hasOwn(names, s.stat);
+  const [main, long, testing] = await Promise.all([hasMainCard(role) ? cardCatalogue() : [], hasStatCards() ? statCatalogue() : [],
+    role !== "TEAM" && TABLES.has(TESTING_TABLE) ? testingCatalogue() : []]);
+  const others = own(long), order = Object.keys(names);
+  return [...own(main), ...others.filter(s => s.stat_group === "box"),
+    ...others.filter(isPick).map(s => ({ ...s, label: names[s.stat], section: "PFF" })).sort((a, b) => order.indexOf(a.stat) - order.indexOf(b.stat)),
+    ...testing,
+    ...(!showsEverySet() ? [] : others.filter(s => s.stat_group !== "box" && !isPick(s)).map(s => ({ ...s, section: `${s.group_label} · ${s.section}`, more: true })))];
 }
 
 /** SQL with one row per value of a card kind, from the main card and the long tables: a season's, or every season's. */
@@ -453,12 +470,19 @@ function cardCells({ kind, season, stats }) {
         ${team ? "false" : "s.section = 'Rates' AND NOT c.qualified"} AS aside
       FROM ${main ? team ? CARD_TABLES[2] : mainCardTable(kind) : team ? STAT_TABLES[1] : playerCardTable(kind)} c
       JOIN ${main ? CARD_TABLES[1] : STAT_TABLES[2]} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
-      WHERE ${where.filter(Boolean).join(" AND ")}`;
+      WHERE ${where.filter(Boolean).join(" AND ")}${main ? "" : picksOnly(kind)}`;
   };
-  return [hasMainCard(kind) && from(true), hasStatCards() && from(false)].filter(Boolean).join(" UNION ALL ");
+  // athletic testing has no season: the same figure stands beside each of his seasons
+  const tested = !team && TABLES.has(TESTING_TABLE) && (!stats || stats.some(stat => /^(ras|combine)(_|$)/.test(stat)));
+  const testing = tested && `SELECT CAST(c.season AS INTEGER) AS season, c.team, t.stat, t.direction, t.value, CAST(t.percentile AS INTEGER) AS percentile,
+      c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified, false AS aside
+    FROM (SELECT season, team, player_id, player_name, games, bool_or(qualified) AS qualified FROM ${hasMainCard(kind) ? CARD_TABLES[0] : STAT_TABLES[0]}
+      WHERE ${roleFilter(kind)}${season ? ` AND season = ${season}` : ""} GROUP BY ALL) c
+    JOIN ${TESTING_TABLE} t USING (player_id) WHERE t.value IS NOT NULL${stats ? ` AND t.stat IN (${quoted})` : ""}`;
+  return [hasMainCard(kind) && from(true), hasStatCards() && from(false), testing].filter(Boolean).join(" UNION ALL ");
 }
 
-const startLeaderboard = () => leaderboard({
+const startLeaderboard = () => { leaderboard({
   kinds: cardKinds(),
   stats: leaderStats,
   seasons: seasonsOf,
@@ -470,6 +494,8 @@ const startLeaderboard = () => leaderboard({
   noun: (kind, many) => many ? plural(kindName(kind)) : kindName(kind),
   everyone: kind => kind === "TEAM",
 });
+  if (TABLES.has(TESTING_TABLE)) $("leaderboard-panel").querySelector(".pc-key").insertAdjacentHTML("beforeend", TESTING_NOTE);
+};
 
 // ================================================================ the player page
 const COMMON_PANELS = [["grid", "Career grid"], ["similar", "Similar players"], ["trend", "Rolling trend"], ["log", "Game log"], ["situations", "Situations"], ["college", "College"]];

@@ -3,8 +3,8 @@
 The hosted copy (``dashboards/hosted/worker.js``, README §13) serves one page and its Parquet files
 from a Cloudflare R2 bucket, behind Cloudflare Access. This module reads only
 ``dashboards/hosted_site/`` (made by ``build_hosted_site``), never the local dashboard, and refuses
-to plan an upload while PFF data outside ``PUBLIC_PFF`` is in that folder. It is the NFL counterpart of the baseball
-project's module of the same name.
+to plan an upload while PFF data that ``build_hosted_site`` keeps local is in that folder. It is the
+NFL counterpart of the baseball project's module of the same name.
 
 Each upload goes into its own folder, ``nfl_analysis_parquet/v<12 hex>/`` (a hash of the files'
 names, sizes and times), and the page is sent last with its embedded folder pointing there, so a
@@ -120,7 +120,7 @@ def versioned_page(
 
 
 def build_plan(directory: Path = site.HOSTED_DIRECTORY) -> UploadPlan:
-    """The upload for the hosted copy in ``directory``, after checking it holds no PFF data outside ``PUBLIC_PFF``.
+    """The upload for the hosted copy in ``directory``, after checking it holds no PFF data that stays local.
 
     Raises:
         FileNotFoundError: If the page, the manifest or a Parquet file it names is missing.

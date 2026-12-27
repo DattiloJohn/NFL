@@ -1,4 +1,4 @@
-"""The hosted copy holds no PFF data but the College cards', and only that folder can be uploaded."""
+"""The hosted copy holds no PFF data but the cards', and only that folder can be uploaded."""
 
 from __future__ import annotations
 
@@ -208,3 +208,31 @@ def test_the_daily_check_time_reaches_the_page_in_eastern_time() -> None:
     assert hosted.time_label(summer) == "07/04/2027 12:05 PM EDT"
     page = hosted.versioned_page('{"folder":"snap","n":1}', "snap", "snap/v1", "today")
     assert json.loads(page) == {"folder": "snap/v1", "last_checked": "today", "n": 1}
+
+
+def test_the_nfl_pff_section_is_hosted_only_when_switched_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen = "pff_defense_summary__grades_defense"
+    assert chosen in site.chosen_pff_stats()
+    source = tmp_path / "source"
+    source.mkdir()
+    stats = f"(VALUES ('epa'), ('pff_yprr'), ('{chosen}')) t(stat)"
+    tables = [
+        table(source, name, f"SELECT stat, 'CB' AS pff_position FROM {stats}")
+        for name in ("gold.player_season_card", "gold.player_stat_card", "gold.other")
+    ]
+    manifest = Manifest(
+        built="2026-12-27T00:00:00-05:00",
+        folder="snap",
+        games_through="12/20/2026",
+        total_bytes=0,
+        tables=tables,
+    )
+    rows = {}
+    for switched_on in (False, True):
+        monkeypatch.setattr(site, "HOST_NFL_PFF", switched_on)
+        result = site.filtered_snapshot(manifest, source, tmp_path / str(switched_on))
+        assert all([c.name for c in entry.columns] == ["stat"] for entry in result.tables)
+        rows[switched_on] = [entry.rows for entry in result.tables]
+    assert rows == {False: [1, 1, 1], True: [3, 2, 1]}

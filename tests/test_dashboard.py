@@ -134,7 +134,10 @@ def position_kind_helpers(own: str = "", roles: str = "{}") -> str:
         for at in (TEMPLATE.index("const CARD_TABLES ="), TEMPLATE.index("const STAT_TABLES ="))
     )
     constants = f'const OWN = "{own}", CARD_ROLES = {roles}, MORE_ROLES = {{}};\n'
-    return constants + tables + kinds + lines[lines.index("const positionNames") :]
+    picks = TEMPLATE[
+        TEMPLATE.index("const RECEIVER_PICKS") : TEMPLATE.index("/** The card's rows with the")
+    ]
+    return constants + tables + kinds + lines[lines.index("const positionNames") :] + picks
 
 
 def run_script(script: str, tmp_path: Path) -> Any:
@@ -831,8 +834,12 @@ def test_a_card_holds_every_statistic_the_main_ones_first(tmp_path: Path) -> Non
     """The page's own query, run by DuckDB: no menu picks a set, and another player's rows stay out."""
     script = f"""{position_kind_helpers()}{template_functions("cardSql")}
 const hasMainCard = role => role === "QB", hasStatCards = () => true, positionSource = () => "pff";
-console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, season: 2024, player: "a" }}))));"""
-    quarterback, kicker, edge = run_script(script, tmp_path)
+let every = true;
+const showsEverySet = () => every;
+const cards = ["QB", "K", "PED"].map(role => cardSql({{ role, season: 2024, player: "a" }}));
+every = false;
+console.log(JSON.stringify([...cards, cardSql({{ role: "QB", season: 2024, player: "a" }})]));"""
+    quarterback, kicker, edge, public = run_script(script, tmp_path)
     assert "pff_position = 'ED'" in edge and "s.role = 'DL'" in edge
     assert "pff_percentile AS percentile" in edge
     with duckdb.connect() as connection:
@@ -871,6 +878,8 @@ console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, seaso
             ("Passing", "sacks", 3, 40, True),  # listed with the main card's Passing
             ("PFF summary · Passing", "grade", 80, 70, True),
         ]
+        shown = connection.execute(f"{wanted} ({public})").fetchall()
+        assert [stat for _, stat, *_ in shown] == ["yards", "epa", "sacks"]  # not a chosen one
         assert connection.execute(f"{wanted} ({kicker})").fetchall() == [
             ("Field goals", "made", 20, 55, False)
         ]
@@ -878,10 +887,7 @@ console.log(JSON.stringify(["QB", "K", "PED"].map(role => cardSql({{ role, seaso
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_chosen_pff_statistics_move_up_and_nothing_is_lost(tmp_path: Path) -> None:
-    picks = TEMPLATE[
-        TEMPLATE.index("const RECEIVER_PICKS") : TEMPLATE.index("function picksFirst(")
-    ]
-    script = f"""{position_kind_helpers()}{picks}{template_functions("picksFirst")}
+    script = f"""{position_kind_helpers()}{template_functions("picksFirst")}
 const row = (stat, section, sort_order) => ({{ stat, label: stat, section, sort_order, value: 1 }});
 const hang = "pff_punting_summary__average_hangtime", net = "pff_punting_summary__average_net_yards";
 const set = "PFF summary · Punting";
@@ -906,7 +912,8 @@ def test_a_college_position_keeps_the_role_it_is_of(tmp_path: Path) -> None:
     helpers = position_kind_helpers("college_", '{ REC: "Receiver", DEF: "Defender" }')
     script = f"""{helpers}async {template_functions("availableRole", "cardSql")}
 let source = "pff";
-const positionSource = () => source, hasStatCards = () => Boolean(source), hasMainCard = role => role !== "TEAM";
+const positionSource = () => source, showsEverySet = () => false;
+const hasStatCards = () => Boolean(source), hasMainCard = role => role !== "TEAM";
 let rows = [{{ role: "REC", position: "TE" }}], asked = "";
 const snapshotRows = async sql => {{ asked = sql; return rows; }};
 const open = (role, season) => availableRole({{ role, player: "1", season }});
@@ -929,6 +936,7 @@ console.log(JSON.stringify([local, sql, [await open("PTE", 2024), roleFilter("RE
         "gold.college_player_season_card",
     ]
     assert "s.role = 'DEF'" in sql and "c.pff_position = 'CB'" in sql
+    assert "'pff_coverage_summary__catch_rate'" in sql  # college has the chosen PFF statistics only
     assert "gold.college_card_statistics" in sql and "gold.college_stat_catalogue" in sql
     assert public == ["REC", "role = 'REC'", "gold.college_player_season_card"]
 

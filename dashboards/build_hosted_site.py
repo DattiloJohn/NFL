@@ -1,13 +1,14 @@
-"""The copy of NFL Analysis that may be hosted: the local snapshot with no PFF data but the College cards'.
+"""The copy of NFL Analysis that may be hosted: the local snapshot with no PFF data but the cards'.
 
 Reads the built local dashboard (manifest, Parquet files, stability data) and writes
 ``dashboards/hosted_site/``, which is the only folder ``publish_hosted`` uploads. PFF's college
-statistics and positions in the ``PUBLIC_PFF`` tables are hosted. Everything else of PFF's is left
-out: the ``bronze.pff_*`` tables, every other ``pff_`` column and card row whose ``stat`` starts
-with ``pff_``, and those statistics on the Stat stability page. The game-by-game college files
-(``bronze.cfb_*``) stay out too: only the season totals made from them are hosted. A rebuild of the warehouse without
-PFF's tables gave the same remaining values (checked 2026-12-22, README §13). The local files are
-never changed.
+statistics and positions in the ``PUBLIC_PFF`` tables are hosted, and the PFF section of the NFL
+cards and leaderboard (``HOST_NFL_PFF``). Everything else of PFF's is left out: the ``bronze.pff_*``
+tables, every other ``pff_`` column and card row whose ``stat`` starts with ``pff_``, and those
+statistics on the Stat stability page. The game-by-game college files (``bronze.cfb_*``) stay out
+too: only the season totals made from them are hosted. A rebuild of the warehouse without PFF's
+tables gave the same remaining values (checked 2026-12-22, README §13). The local files are never
+changed.
 
     python -m dashboards.build_nfl_analysis_dashboard   # the local page first
     python -m dashboards.build_hosted_site              # then the copy to host
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Final
 
@@ -43,13 +45,37 @@ PUBLIC_PFF: Final[frozenset[str]] = frozenset(
         "stat_catalogue",
     )
 )
-"""The only tables hosted with their PFF columns and statistics: the College cards and leaderboard."""
+"""The only tables hosted with all their PFF columns and statistics: the College cards and leaderboard."""
 PFF_STAT: Final[str] = "stat LIKE 'pff!_%' ESCAPE '!'"
+HOST_NFL_PFF: Final[bool] = True
+"""Whether the public NFL card and leaderboard have a PFF section. It puts paid NFL data online, for
+anyone to download; the owner of the site said to publish it on 2026-12-27. False takes it down."""
+NFL_MAIN_CARDS: Final[frozenset[str]] = frozenset(
+    {"gold.player_season_card", "gold.team_season_card", "gold.card_statistics"}
+)
+"""The NFL's main cards: with ``HOST_NFL_PFF`` their PFF statistics are hosted."""
+NFL_LONG_CARDS: Final[frozenset[str]] = frozenset({"gold.player_stat_card", "gold.stat_catalogue"})
+"""The NFL's long tables: with ``HOST_NFL_PFF`` only the statistics the page picks from PFF's are."""
 
 
 def is_local_table(table: str) -> bool:
     """Whether ``schema.name`` stays on this computer: PFF's own tables and ids, or raw college games."""
     return table.split(".")[1].startswith(PFF_PREFIX) or table.startswith(LOCAL_TABLES)
+
+
+def chosen_pff_stats() -> list[str]:
+    """The PFF statistics of the long tables that the page puts in the PFF section (``PFF_PICKS``)."""
+    return sorted(set(re.findall(r"\bpff_\w+?__\w+\b", local.template())))
+
+
+def local_rows(table: str) -> str:
+    """The SQL condition of the card rows of ``table`` that stay on this computer."""
+    if HOST_NFL_PFF and table in NFL_MAIN_CARDS:
+        return "false"
+    if HOST_NFL_PFF and table in NFL_LONG_CARDS:
+        chosen = ", ".join(f"'{stat}'" for stat in chosen_pff_stats())
+        return f"{PFF_STAT} AND stat NOT IN ({chosen})"
+    return PFF_STAT
 
 
 def filtered_table(
@@ -62,7 +88,7 @@ def filtered_table(
         os.link(source, target)  # nothing to take out; the local files are replaced, never edited
         return entry
     selected = ", ".join(local.quoted(column.name) for column in kept)
-    where = f" WHERE NOT ({PFF_STAT})" if card_rows else ""
+    where = f" WHERE NOT ({local_rows(entry.table)})" if card_rows else ""
     connection.execute(
         f"COPY (SELECT {selected} FROM read_parquet('{source}'){where}) TO '{target}' "
         f"(FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL {local.ZSTD_LEVEL})"
@@ -135,7 +161,9 @@ def pff_left(directory: Path) -> list[str]:
                 columns = [r[0] for r in connection.execute(f"DESCRIBE SELECT * {rows}").fetchall()]
                 found += [f"{name}: column {c}" for c in columns if c.startswith(PFF_PREFIX)]
                 if "stat" in columns:
-                    counted = connection.execute(f"SELECT count(*) {rows} WHERE {PFF_STAT}")
+                    counted = connection.execute(
+                        f"SELECT count(*) {rows} WHERE {local_rows(entry.table)}"
+                    )
                     if counted.fetchone() != (0,):
                         found.append(f"{name}: card rows of PFF statistics")
     found += [
@@ -172,10 +200,11 @@ def build(directory: Path = HOSTED_DIRECTORY) -> local.Manifest:
     if found:
         raise RuntimeError(f"local-only data is still in the hosted copy: {found[:10]}")
     logger.info(
-        "wrote %s: %d tables, %.0f MB, PFF data for college only",
+        "wrote %s: %d tables, %.0f MB, PFF data for %s",
         directory.name,
         len(manifest.tables),
         manifest.total_bytes / 1e6,
+        "college and the NFL's PFF section" if HOST_NFL_PFF else "college only",
     )
     return manifest
 

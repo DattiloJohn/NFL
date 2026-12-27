@@ -63,10 +63,13 @@ def leader_rows(
         "kind": "QB", "main": True, "season": 2024, "stats": [stat], "sort": stat,
         "qualified": True, "limit": 5, **choice,
     }  # fmt: skip
+    held = connection.execute("SELECT schema_name || '.' || table_name FROM duckdb_tables()")
+    tables = [name for (name,) in held.fetchall()]
     # the page's own check for a main card is replaced: the small cards of these tests decide
     script = f"""{position_kind_helpers()}{template_functions("cardCells", "rankedCellsSql")}
-const choice = {json.dumps(options)};
-const positionSource = () => undefined, hasMainCard = () => choice.main, hasStatCards = () => !choice.main;
+const choice = {json.dumps(options)}, TESTING_TABLE = "gold.athletic_testing", TABLES = new Set({json.dumps(tables)});
+const positionSource = () => undefined, showsEverySet = () => choice.every ?? true;
+const hasMainCard = () => choice.main, hasStatCards = () => !choice.main;
 console.log(JSON.stringify(rankedCellsSql({{ ...choice, cells: cardCells(choice) }})));"""
     sql = run_script(script, tmp_path)
     return connection.execute(
@@ -105,26 +108,37 @@ def test_the_long_tables_rank_every_set(cards: duckdb.DuckDBPyConnection, tmp_pa
         "missed": [("a", 1), ("b", 2)],
         "pff_d__grade": [("a", 1)],
     }
+    # college and the public pages: the box score and the position's chosen statistics only
+    assert not leader_rows(cards, tmp_path, "pff_d__grade", kind="DL", main=False, every=False)
+    assert len(leader_rows(cards, tmp_path, "sacks", kind="DL", main=False, every=False)) == 2
 
 
-def test_the_groups_follow_the_card_and_the_other_sets_come_under_their_own_name(
-    tmp_path: Path,
+@pytest.mark.parametrize("every", [True, False])
+def test_the_groups_follow_the_card_and_the_other_sets_come_last_where_shown(
+    tmp_path: Path, every: bool
 ) -> None:
     script = f"""{position_kind_helpers()}async {template_functions("leaderStats")}
-const positionSource = () => undefined, hasStatCards = () => true, hasMainCard = role => role === "QB";
+const positionSource = () => undefined, showsEverySet = () => {json.dumps(every)};
+const hasStatCards = () => true, hasMainCard = role => role === "QB";
 const cardCatalogue = async () => [{{ role: "QB", stat: "epa", section: "Passing" }}];
 const statCatalogue = async () => [{{ role: "K", stat: "fg_pct", section: "Rates", stat_group: "box" }},
   {{ role: "QB", stat: "sacks", section: "Passing", stat_group: "box" }},
+  {{ role: "QB", stat: "chosen", section: "Passing", stat_group: "pff_summary", group_label: "PFF summary" }},
   {{ role: "QB", stat: "grade", section: "Passing", stat_group: "pff_summary", group_label: "PFF summary" }}];
+PFF_PICKS.QB = {{ chosen: "Chosen" }};
+const TESTING_TABLE = "gold.athletic_testing", TABLES = new Set([TESTING_TABLE]);
+const testingCatalogue = async () => [{{ stat: "ras", section: "Relative Athletic Score" }}];
 const read = async role => (await leaderStats(role)).map(s => [s.stat, s.section, Boolean(s.more)]);
 console.log(JSON.stringify([await read("QB"), await read("K")]));"""
     assert run_script(script, tmp_path) == [
         [
             ["epa", "Passing", False],
             ["sacks", "Passing", False],
-            ["grade", "PFF summary · Passing", True],
+            ["chosen", "PFF", False],
+            ["ras", "Relative Athletic Score", False],
+            *([["grade", "PFF summary · Passing", True]] if every else []),
         ],
-        [["fg_pct", "Rates", False]],
+        [["fg_pct", "Rates", False], ["ras", "Relative Athletic Score", False]],
     ]
 
 
@@ -199,3 +213,15 @@ def test_side_by_side_teams_list_the_same_statistics_in_card_order(tmp_path: Pat
     assert [row["stat"] for row in ours] == [row["stat"] for row in others] == ["punts", "yards"]
     assert [(row["value"], row["percentile"]) for row in ours] == [(None, None), (10.0, 40)]
     assert [row["value"] for row in others] == [5.0, 30.0]
+
+
+def test_athletic_testing_is_ranked_beside_each_season(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    cards.execute(
+        "CREATE TABLE gold.athletic_testing AS SELECT player_id, stat, value, 'higher' AS direction, "
+        "50 AS percentile FROM (VALUES ('a', 'ras', 7.5), ('b', 'ras', 9.1), ('backup', 'ras', 9.9), "
+        "('retired', 'ras', 9.8)) t(player_id, stat, value)"
+    )
+    assert leader_rows(cards, tmp_path, "ras") == [("b", 1), ("a", 2)]
+    assert leader_rows(cards, tmp_path, "ras", qualified=False)[0] == ("backup", 1)

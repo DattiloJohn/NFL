@@ -12,7 +12,7 @@ from typing import Final
 
 from dashboards.college_play_definitions import PLAY_TOTALS_COLUMNS
 from dashboards.testing_definitions import CARD_COLUMNS
-from src.players.college_cards import CARD_STATS, stats_of
+from src.players.college_cards import CARD_STATS, TEAM_YARDAGE, stats_of
 
 _IDS: Final[Mapping[str, str]] = {
     "season": "Season, named by the year it starts in; bowls and playoffs belong to it.",
@@ -400,7 +400,8 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
     },
     "gold.college_team_season": {
         **{
-            entry.stat: f"{entry.label}, bowls and playoffs included." for entry in stats_of("TEAM")
+            entry.stat: f"{entry.label}, bowls and playoffs included."
+            for entry in stats_of("TEAM") + TEAM_YARDAGE
         },
         "season": _CARD["season"],
         "team": _GAME["team"],
