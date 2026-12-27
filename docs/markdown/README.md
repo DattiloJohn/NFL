@@ -482,8 +482,8 @@ section names, then each PFF set under its own name. The PFF
 statistics named in `PFF_PICKS` (`29a_cards_and_games.js`) move up: into the main card's PFF section, or to the
 top for defenders, kickers and punters; a pick has one row, so it leaves its set. **College stops there, as do the public pages**: their card and leaderboard have
 the main card, the box score, the picks (where hosted) and athletic testing, not PFF's sets, which stay in the Data and Explorer tabs. On this computer the
-NFL's go on with every set, up to about 1,200 rows for a quarterback. The leaderboard lists the same statistics as the card, RAS and combine included (one figure a player,
-beside each of his seasons); only the local NFL one has the **More groups** menu, for PFF's sets. A player page is
+NFL's go on with every set, up to about 1,200 rows for a quarterback. The leaderboard lists the same statistics as the card, RAS and combine included (one figure a player:
+under **All seasons** he has one row there, with the team and games of his latest qualified season, or of his latest if none qualified); only the local NFL one has the **More groups** menu, for PFF's sets. A player page is
 `#player=<id>&role=<QB|RB|WR|TE>&season=<year>&panel=<panel>`. The header gives the last game
 day covered and when the snapshot was exported (Eastern time). Public data gives a depth and one of
 three directions for a pass, so the maps are grids, not field charts. Beside the player's name is the age
@@ -495,7 +495,7 @@ the local page only, PFF's college grades (from 2014). It shows his whole colleg
 season is chosen.
 
 A tested player's card, NFL or college, also has the sections **Relative Athletic Score** and **NFL Combine** (§5): the same
-figures whichever season is shown, with a link to ras.football under the card. They are not on the leaderboard, the
+figures whichever season is shown, with a link to ras.football under the card. They are not on the
 career grid, Similar players or Stat stability, which compare seasons.
 
 Any card can be read **side by side with** another player of the same kind, or another team, of the
@@ -524,7 +524,7 @@ statistic of the chosen group, each value tinted by its percentile (red better t
 its own color where neither is good); the column it is sorted by also shows the percentile. The groups are the card's sections; the other sets, such as PFF's on the
 local page, are in the **More groups** menu, and a group nobody has a value in that season is left
 out. Click a column (or choose it under **Sort by**) to rank by it, and again to turn it around; a name opens
-the card. **All seasons** ranks the best single seasons. Ranking is by value, not by percentile: a lower-is-better
+the card. **All seasons** ranks the best single seasons (RAS and the combine: players, one row each). Ranking is by value, not by percentile: a lower-is-better
 statistic starts at its smallest value, a neutral one at its largest, and ties share a place. Percentiles
 are always within their own season. **Qualified only** is on by default; without it, those below the card's
 minimum join, pale and with a †, so small samples can lead the rate statistics (in the kickers' and punters'

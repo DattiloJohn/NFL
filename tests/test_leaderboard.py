@@ -225,3 +225,28 @@ def test_athletic_testing_is_ranked_beside_each_season(
     )
     assert leader_rows(cards, tmp_path, "ras") == [("b", 1), ("a", 2)]
     assert leader_rows(cards, tmp_path, "ras", qualified=False)[0] == ("backup", 1)
+
+
+def test_over_all_seasons_athletic_testing_has_one_row_a_player(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    cards.execute(
+        "INSERT INTO gold.player_season_card VALUES "
+        "(2023, 'a', 'A', 'KC', 'QB', 17, true, 'yards', 500, 99), "
+        "(2025, 'a', 'A', 'BUF', 'QB', 2, false, 'yards', 20, 1), "
+        "(2023, 'backup', 'BACKUP', 'KC', 'QB', 1, false, 'yards', 5, 1)"
+    )
+    cards.execute(
+        "CREATE TABLE gold.athletic_testing AS SELECT player_id, stat, value, 'higher' AS direction, "
+        "50 AS percentile FROM (VALUES ('a', 7.5), ('b', 7.1), ('backup', 9.9)) t(player_id, value), "
+        "(VALUES ('ras'), ('combine_forty')) s(stat)"
+    )
+    # his last season is below the minimum: the one before it keeps him among the qualified
+    assert leader_rows(cards, tmp_path, "ras", season=0) == [("a", 1), ("b", 2)]
+    everyone = leader_rows(cards, tmp_path, "ras", season=0, qualified=False)
+    assert everyone == [("backup", 1), ("a", 2), ("b", 3)]
+    # every testing column of his row is filled, and other statistics keep a row a season
+    both = {"season": 0, "stats": ["ras", "combine_forty"], "sort": "ras"}
+    assert leader_rows(cards, tmp_path, "combine_forty", **both) == [("a", 1), ("b", 2)]
+    assert leader_rows(cards, tmp_path, "yards", season=0).count(("a", 1)) == 1
+    assert [player for player, _ in leader_rows(cards, tmp_path, "yards", season=0)].count("a") == 2

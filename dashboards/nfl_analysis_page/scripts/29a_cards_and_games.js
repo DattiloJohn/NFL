@@ -472,12 +472,13 @@ function cardCells({ kind, season, stats }) {
       JOIN ${main ? CARD_TABLES[1] : STAT_TABLES[2]} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where.filter(Boolean).join(" AND ")}${main ? "" : picksOnly(kind)}`;
   };
-  // athletic testing has no season: the same figure stands beside each of his seasons
+  // athletic testing has no season: over all seasons a player has one row, beside his latest qualified season (or his latest)
   const tested = !team && TABLES.has(TESTING_TABLE) && (!stats || stats.some(stat => /^(ras|combine)(_|$)/.test(stat)));
   const testing = tested && `SELECT CAST(c.season AS INTEGER) AS season, c.team, t.stat, t.direction, t.value, CAST(t.percentile AS INTEGER) AS percentile,
       c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified, false AS aside
     FROM (SELECT season, team, player_id, player_name, games, bool_or(qualified) AS qualified FROM ${hasMainCard(kind) ? CARD_TABLES[0] : STAT_TABLES[0]}
-      WHERE ${roleFilter(kind)}${season ? ` AND season = ${season}` : ""} GROUP BY ALL) c
+      WHERE ${roleFilter(kind)}${season ? ` AND season = ${season}` : ""} GROUP BY season, team, player_id, player_name, games
+      ${season ? "" : "QUALIFY row_number() OVER (PARTITION BY player_id ORDER BY bool_or(qualified) DESC, season DESC, games DESC, team) = 1"}) c
     JOIN ${TESTING_TABLE} t USING (player_id) WHERE t.value IS NOT NULL${stats ? ` AND t.stat IN (${quoted})` : ""}`;
   return [hasMainCard(kind) && from(true), hasStatCards() && from(false), testing].filter(Boolean).join(" UNION ALL ");
 }
