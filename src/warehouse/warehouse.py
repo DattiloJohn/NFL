@@ -1,7 +1,7 @@
 """Layered DuckDB warehouse — the single source of truth.
 
 ========  ====================================================================
-bronze    nflverse and PFF files as received (``src.nflverse``, ``src.pff``).
+bronze    nflverse, PFF and RAS files as received (``src.nflverse``, ``src.pff``, ``src.ras``).
 silver    Cleaned and conformed; no feature logic (``src.warehouse.silver``).
 gold      Player and team aggregates (``src.players``).
 platinum  Model-ready features, known before kickoff (not built yet).
@@ -28,11 +28,14 @@ from src.core.sql_helpers import count_rows, fetch_count, table_exists
 from src.nflverse.sources import SOURCES
 from src.pff.api_load import TABLES as PFF_API_TABLES
 from src.pff.load_bronze import EXPORTS, GRAIN
+from src.players.athletic_testing import build_athletic_testing, build_testing_cards
 from src.players.college import build_college_player_season, build_college_players
 from src.players.college_cards import build_college_cards
 from src.players.college_games import build_college_games
 from src.players.college_pff import build_college_pff_links, build_college_stat_cards
 from src.players.season_cards import build_gold
+from src.ras.load_bronze import GRAIN as RAS_GRAIN
+from src.ras.load_bronze import TABLE as RAS_TABLE
 from src.warehouse.database import connect
 from src.warehouse.silver import build_silver
 from src.warehouse.warehouse_meta import freshness_report, list_warehouse_tables
@@ -41,12 +44,19 @@ logger = get_logger(__name__)
 
 BuiltLayer = Literal["silver", "gold"]
 LAYER_BUILDERS: Final[dict[BuiltLayer, tuple[Callable[[duckdb.DuckDBPyConnection], None], ...]]] = {
-    "silver": (build_silver, build_college_players, build_college_games, build_college_pff_links),
+    "silver": (
+        build_silver,
+        build_college_players,
+        build_college_games,
+        build_college_pff_links,
+        build_athletic_testing,
+    ),
     "gold": (
         build_gold,
         build_college_player_season,
         build_college_cards,
         build_college_stat_cards,
+        build_testing_cards,
     ),
 }
 
@@ -68,6 +78,9 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "silver.college_player_game": ("game_id", "team", "player_id"),
     "silver.college_pff_teams": ("franchise_id",),
     "silver.college_pff_players": ("season", "player_id"),
+    "silver.athletic_testing": ("prospect_id",),
+    "gold.athletic_testing": ("player_id", "stat"),
+    "gold.college_athletic_testing": ("player_id", "stat"),
     "gold.player_season": ("season", "player_id"),
     "gold.player_season_card": ("season", "player_id", "stat"),
     "gold.card_statistics": ("role", "stat"),
@@ -89,8 +102,9 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
 OPTIONAL_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     **{export.qualified_table: GRAIN for export in EXPORTS},
     **{table.name: table.grain for table in PFF_API_TABLES},
+    RAS_TABLE: RAS_GRAIN,
 }
-"""PFF tables: checked when loaded, not required, since the files are a paid subscription."""
+"""PFF's and RAS's tables: checked when loaded, not required, since their files are not downloaded freely."""
 
 
 def documented_grains() -> dict[str, tuple[str, ...]]:

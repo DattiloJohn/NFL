@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final
 
+from dashboards.testing_definitions import CARD_COLUMNS
 from src.players.college_cards import stats_of
 
 _IDS: Final[Mapping[str, str]] = {
@@ -207,6 +208,10 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "venue": "Stadium.",
         "attendance": "Attendance.",
         "status": "State of the game: final, postponed, canceled or scheduled.",
+    },
+    "gold.college_athletic_testing": {
+        **CARD_COLUMNS,
+        "player_id": "ESPN's college player id, as text.",
     },
     "silver.college_players": {
         **_IDS,

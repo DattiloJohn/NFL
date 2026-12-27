@@ -107,7 +107,7 @@ const isNum = v => typeof v === "number" && Number.isFinite(v);
 const fixed = (v, d = 1) => isNum(v) ? v.toFixed(d) : "—";
 const whole = v => isNum(v) ? Math.round(v).toLocaleString() : "—";
 const share = v => isNum(v) ? `${(100 * v).toFixed(1)}%` : "—";
-const FORMATS = { int: whole, pct: v => isNum(v) ? `${v.toFixed(1)}%` : "—", dec1: v => fixed(v, 1), dec2: v => fixed(v, 2), dec3: v => fixed(v, 3) };
+const FORMATS = { int: whole, pct: v => isNum(v) ? `${v.toFixed(1)}%` : "—", dec1: v => fixed(v, 1), dec2: v => fixed(v, 2), dec3: v => fixed(v, 3), height: v => heightText(v) };
 const formatted = (row) => (FORMATS[row.number_format] || whole)(row.value);
 const notes = (...lines) => `<div class="pp-note">${lines.map(l => `<p>${l}</p>`).join("")}</div>`;
 const weekName = (week, type) => type === "REG" || type === undefined ? `Week ${week}` : ({ WC: "Wild card", DIV: "Divisional", CON: "Conference", SB: "Super Bowl" }[type] || `Playoffs, week ${week}`);
@@ -300,6 +300,28 @@ function cardSql({ role, season, player }) {
   return `SELECT * FROM (${[hasMainCard(role) && main, hasStatCards() && others].filter(Boolean).join(" UNION ALL ")}) ORDER BY sort_order`;
 }
 
+// ---- athletic testing before the draft: one set of figures a player, whichever season is shown
+const TESTING_TABLE = `gold.${OWN}athletic_testing`;
+const testingSql = player => `SELECT stat, label, direction, number_format, source, value, percentile, true AS qualified, section,
+    950 + sort_order AS sort_order, true AS testing, position AS tested_position, pool_size
+  FROM ${TESTING_TABLE} WHERE player_id = '${player}' ORDER BY sort_order`;
+const TESTING_NOTE = `<div>Athletic testing ranks against everyone tested at the position in any draft year (RAS itself: up to his own), not this season’s players · ` +
+  `RAS and its measurements (combine or pro day): <a href="https://www.ras.football" target="_blank" rel="noopener">ras.football</a>, by Kent Lee Platte</div>`;   // not a span: the key would lay out its parts side by side
+
+/** Each side's own heading over the combine's figures when two are compared: 2021's are from pro days. */
+function ownTestingHeading(rows) {
+  const ofCombine = r => r.testing && r.stat.startsWith("combine_"), own = rows.find(r => ofCombine(r) && r.value !== null);
+  const heading = own?.section ?? rows.find(ofCombine)?.section;
+  return rows.map(r => ofCombine(r) ? { ...r, section: heading } : r);
+}
+
+/** Height in inches as feet, inches and eighths: 6′5⅜″. */
+function heightText(inches) {
+  if (!isNum(inches)) return "—";
+  const eighths = Math.round(inches * 8);
+  return `${Math.floor(eighths / 96)}′${Math.floor(eighths % 96 / 8)}${["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"][eighths % 8]}″`;
+}
+
 async function showCardRows(chosen, stale) {
   const { role, season, player } = view;
   const clear = message => {
@@ -311,9 +333,12 @@ async function showCardRows(chosen, stale) {
   if (!chosen) return clear(`No ${season} ${kindName(role)} card for this ${role === "TEAM" ? "team" : "player"}: pick one or another season.`);
   const isTeam = role === "TEAM", hasPage = hasPlayerPage(role);
   const rival = view.other ? view.players.find(p => p.player_id === view.other) : undefined;
-  const [mine, theirs] = await Promise.all([cardSql(view), rival && cardSql({ ...view, player: view.other })]
-    .map(async sql => sql ? picksFirst(role, await snapshotRows(sql)) : []));
-  const [rows, rivalRows] = rival ? alignedRows(mine, theirs) : [mine, null];
+  const cardRows = async player => {
+    const [rows, tested] = await Promise.all([snapshotRows(cardSql({ ...view, player })), !isTeam && TABLES.has(TESTING_TABLE) ? snapshotRows(testingSql(player)) : []]);
+    return [...picksFirst(role, rows), ...tested].sort((a, b) => a.sort_order - b.sort_order);
+  };
+  const [mine, theirs] = await Promise.all([cardRows(player), rival ? cardRows(view.other) : []]);
+  const [rows, rivalRows] = rival ? alignedRows(mine, theirs).map(ownTestingHeading) : [mine, null];
   const bio = !isTeam && !OWN && TABLES.has("silver.players")
     ? (await snapshotRows(`SELECT position, strftime(birth_date, '%Y-%m-%d') AS born, college, draft_year, draft_round, draft_pick
         FROM silver.players WHERE player_id = '${player}'`))[0] : null;
@@ -367,7 +392,7 @@ function drawCardBody({ rows, versus, isTeam, role, season }) {
     `<div class="pc-key">${isTeam ? "" : `<span><i class="stripes"></i>Not qualified: faded, no number in the dot</span>`}` +
     `<span><i class="dot" style="background:var(--pc-neutral)"></i>Neither good nor bad: longer = higher value</span>` +
     `<span>Percentiles rank against ${isTeam ? "the" : "qualified"} ${plural(kindName(role))} of ${season}` +
-    `${QUALIFIES[baseRole(role)] ? ` · qualified: ${QUALIFIES[baseRole(role)]}` : ""}</span></div>`;
+    `${QUALIFIES[baseRole(role)] ? ` · qualified: ${QUALIFIES[baseRole(role)]}` : ""}</span>${rows.some(r => r.testing) ? TESTING_NOTE : ""}</div>`;
   keyWatch.disconnect();
   keyWatch.observe($("pc-body").querySelector(".pc-columns"));
 }
@@ -383,10 +408,12 @@ function cardRow(row, team) {
   let track, detail;
   if (row.value === null) {
     track = `<span class="pc-none">not held</span>`;
-    detail = "The source holds no value for this season.";
+    detail = row.testing ? "Not tested, or not listed." : "The source holds no value for this season.";
   } else {
     track = percentileTrack(row.percentile, neutral, row.qualified);
     detail = row.percentile === null ? "Not ranked."
+      : row.stat === "ras" ? `${ordinal(row.percentile)} percentile at ${row.tested_position} up to his draft year, by the score itself`
+      : row.testing ? `${ordinal(row.percentile)} percentile${neutral ? " (higher value; neither good nor bad)" : ""} of ${whole(row.pool_size)} tested at ${row.tested_position}, all draft years`
       : `${ordinal(row.percentile)} percentile${neutral ? " (higher value; neither good nor bad)" : ""} · ${row.qualified ? "qualified" : "not qualified"}`;
   }
   const summary = `${row.value === null ? "" : `${value} · `}${detail}`;

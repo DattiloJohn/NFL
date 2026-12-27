@@ -16,6 +16,7 @@ python3 -m src.nflverse.fetch                              # download changed re
 python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_* and bronze.cfb_*
 python3 -m src.pff.load_bronze --source ~/FantasyFootball/PFF   # optional, PFF's CSV exports
 python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
+python3 -m src.ras.load_bronze                             # optional, the saved RAS file (§5)
 python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)
 python3 -m dashboards.build_stat_stability_dashboard       # optional, the Stat stability tab (a few minutes)
 python3 -m dashboards.build_nfl_analysis_dashboard         # export the snapshot and the page
@@ -85,8 +86,9 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names. The general parts come from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23); after a change there, `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core` |
 | `src/nflverse/` | Downloads and bronze load, the college box scores included |
 | `src/pff/` | PFF: API client, API download and load, CSV load |
+| `src/ras/` | Load of the Relative Athletic Score file |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
-| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards |
+| `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards; `athletic_testing.py`: RAS and NFL Combine results of NFL and college players |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game; `college_stability.py`: the same study for college |
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model |
 | `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`), and a test compares its models, settings and seed with `agreed_models.json` (`--accept` updates it after a change made on purpose); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py` |
@@ -119,6 +121,8 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | FTN charting | 2022 | |
 | College box scores, teams and schedule (`bronze.cfb_*`) | 2004 | ESPN. Only games with an FBS team; season totals start in 2008 (§5). Defensive lines are few before 2023 and are used from 2024 |
 | PFF API, college season totals (`bronze.pff_college_*`) | 2014 | FBS and lower levels, bowls included. Local only, as below |
+| NFL Combine (`bronze.nfl_combine`) | 2000 | Pro Football Reference's, about 330 players a year. The 2021 rows are pro day figures (no combine workouts that year) |
+| Relative Athletic Score (`bronze.ras_prospects`) | 1987 | ras.football, by Kent Lee Platte: score and measurements, from pro days where there was no combine. Few undrafted players before 2010. Saved by hand (§5) |
 | PFF CSV exports (four reports) | 2010 | Season totals, regular season. Local only: never committed, shared or hosted |
 | PFF API, week by week and season totals | 2006 | Local only, as above. 1994–2004 (not every year) hold the Super Bowl alone. Preseason is not loaded |
 
@@ -232,6 +236,29 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   seasons of the usual one count. Of the qualified seasons 99.7-100% match (kickers 98.8%, as PFF has no
   field goals before 2016; checked 2026-12-24).
 * No scheduled job refreshes PFF's college reports: run `python3 -m src.pff.api_load --college` (§1), then the warehouse.
+
+**Athletic testing** (`src/players/athletic_testing.py`, `src/ras/load_bronze.py`):
+
+* **To refresh RAS**, once a draft class is tested: press *Download CSV* on `https://www.ras.football/maintable` with
+  no filters, save the file in `data/raw/ras/` (the newest is used), run `python3 -m src.ras.load_bronze`, then the
+  warehouse. No scheduled job downloads it. nflverse's combine file comes with the daily update.
+* `silver.athletic_testing` has a row per tested prospect with both sources **side by side, never mixed**: RAS's
+  40-yard times average up to 0.09 s slower than the combine's in 2005-2012 and agree from 2013. A prospect without a
+  figure has no row; a player listed twice keeps the fuller line. The two are joined by draft pick, then name and
+  college, then name and a weight within 5 lb, then surname, college and such a weight (one source often has the
+  nickname). The links below try both sources' names. 2021's combine rows are headed as pro days on the card.
+* Impossible values are NULL (a 44-second shuttle, a hand of 32.5 inches; limits in `MEASURES`), and so is a bench press
+  of 0, which can mean he did not lift. RAS itself is kept as published, even where it was computed from one of them.
+* **NFL link**: draft year and pick with the same name or college (a supplemental pick repeats a regular one's number),
+  then Pro Football Reference's id, then name and college with a debut within two years. **College link**: through the
+  NFL link, else name and college with a last season one to three years before the draft. A link is kept only if one
+  prospect fits one player. Of the college cards' players whose last season was 2022-2024, 50% of receivers, 46% of defenders, 34%
+  of quarterbacks and backs, 24% of punters and 14% of kickers have figures (2026-12-26): most others were never tested. Of
+  the NFL cards' players since 2020, 91-98% have, but 58% of kickers and 76% of punters.
+* `gold.athletic_testing` (NFL) and `gold.college_athletic_testing` have a row per player and figure for the cards, with
+  a percentile among **everyone tested at the position in any draft year**, the combine's among combine players. No
+  percentile below 20 players. Sizes are neither good nor bad. RAS's own percentile is ten times the score,
+  which ranks him up to his own draft year.
 
 ## 6. Gold
 
@@ -415,6 +442,8 @@ The rules any model input has to follow (the home-win model's inputs are listed 
   known at the time.
 * `silver.player_game` is the outcome of each game: features must use earlier games only.
 * Injury reports and depth charts need their timestamp compared with kickoff.
+* Athletic testing is known before a player's first NFL game, but the percentiles of `gold.athletic_testing` include later
+  draft classes and `ras_rank` is today's: use the measurements, or rank them within the classes known at the time.
 * `bronze.pff_season_*` and the CSV tables are whole-season, like gold.
 * College seasons end before a player's first NFL game, so they may be used for any NFL season. PFF's
   college grades are as they are now, later regrades included.
@@ -444,6 +473,10 @@ cards, and defenders, kickers and punters no player page.
 The player page's **College** panel lists his college seasons: ESPN's totals (from 2008, FBS) and, in
 the local page only, PFF's college grades (from 2014). It shows his whole college career whichever
 season is chosen.
+
+A tested player's card, NFL or college, also has the sections **Relative Athletic Score** and **NFL Combine** (§5): the same
+figures whichever season is shown, with a link to ras.football under the card. They are not on the leaderboard, the
+career grid, Similar players or Stat stability, which compare seasons.
 
 Any card can be read **side by side with** another player of the same kind, or another team, of the
 same season: type part of a name in the box (`&vs=<id>` in the address; an empty box ends the
@@ -805,6 +838,9 @@ without signing in**, and it has no "Ask AI" box. It does not host the betting p
 and leaderboard's statistics and positions, in `gold.college_player_stat_card`, `college_team_stat_card`,
 `college_stat_catalogue` and the `pff_*` columns of `college_player_season_card` (`PUBLIC_PFF`). PFF's ids,
 its raw college tables (so the public College panel has no PFF grades) and all NFL PFF data stay local.
+RAS (`*.athletic_testing`, `college_athletic_testing`, `bronze.ras_prospects`) is hosted, with credit and a link on the
+cards; its site states no terms of reuse (checked 2026-12-26). To take it down, delete `data/raw/ras/`, drop
+`bronze.ras_prospects`, rebuild and publish: the combine stays.
 `dashboards/build_hosted_site.py` writes `dashboards/hosted_site/` (gitignored)
 from the built local dashboard without the `bronze.pff_*` tables and, outside `PUBLIC_PFF`, any `pff_` column or
 card row whose `stat` starts with `pff_`, or those statistics on Stat stability.

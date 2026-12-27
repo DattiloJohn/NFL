@@ -18,6 +18,7 @@ from typing import Final
 
 from dashboards.college_definitions import COLLEGE_COLUMNS
 from dashboards.pff_definitions import SUBSCRIPTION_PREFIX, pff_definition
+from dashboards.testing_definitions import TESTING_COLUMNS
 from src.nflverse.fetch import DICTIONARIES, dictionary_directory
 
 TABLE_DICTIONARIES: Final[Mapping[str, tuple[str, ...]]] = {
@@ -147,6 +148,7 @@ _UNNAMED_RECEIVER: Final[Mapping[str, str]] = {
 """Bronze keeps the source's values; silver empties them."""
 
 TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
+    **TESTING_COLUMNS,
     "bronze.nfl_teams": _TEAM_BRANDING,
     "bronze.nfl_games": {"ftn": "FTN's game id."},
     "gold.player_season": {

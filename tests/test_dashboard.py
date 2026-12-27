@@ -1064,3 +1064,24 @@ console.log(JSON.stringify(["Safety", "PFF safety", "Interior lineman", "Cornerb
 def test_the_percentile_card_has_no_menu_of_statistics() -> None:
     card = TEMPLATE[TEMPLATE.index('id="player-card"') : TEMPLATE.index('id="pp-head"')]
     assert "tatistics" not in card
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_height_is_in_feet_inches_and_eighths(tmp_path: Path) -> None:
+    script = f"""const isNum = v => typeof v === "number" && Number.isFinite(v);
+{template_functions("heightText")}
+console.log(JSON.stringify([77.375, 72, 71.875, null].map(heightText)));"""
+    assert run_script(script, tmp_path) == ["6′5⅜″", "6′0″", "5′11⅞″", "—"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_pro_day_of_2021_keeps_its_heading_beside_a_combine(tmp_path: Path) -> None:
+    script = f"""{template_functions("alignedRows", "ownTestingHeading")}
+const row = (stat, sort_order, section) => ({{ stat, sort_order, section, value: 1, testing: true }});
+const sides = alignedRows([row("combine_forty", 1, "Pro day"), row("ras", 0, "RAS")],
+  [row("combine_forty", 1, "Combine"), row("combine_bench", 2, "Combine")]).map(ownTestingHeading);
+console.log(JSON.stringify(sides.map(rows => rows.map(r => r.section))));"""
+    assert run_script(script, tmp_path) == [
+        ["RAS", "Pro day", "Pro day"],
+        ["RAS", "Combine", "Combine"],
+    ]
