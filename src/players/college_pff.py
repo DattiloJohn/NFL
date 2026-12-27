@@ -256,8 +256,9 @@ def build_college_stat_cards(connection: duckdb.DuckDBPyConnection) -> None:
         SELECT c.season, c.player_id, c.player_name, c.team, c.role, c.games, c.pff_position,
                c.qualified AND (c.role <> 'DEF' OR coalesce(s.value, 0) >= {SNAPS_PER_GAME} * c.games)
                    AS qualified
-        FROM (SELECT DISTINCT season, player_id, player_name, team, role, games, qualified, pff_position
-              FROM {main_card}) AS c
+        FROM (SELECT season, player_id, player_name, team, role, games, pff_position,
+                     bool_or(qualified) AS qualified  -- on PFF's rows a defender also needs the snaps
+              FROM {main_card} GROUP BY ALL) AS c
         LEFT JOIN (SELECT season, key, value FROM _long WHERE stat = '{DEFENSE_SNAPS}') AS s
           ON s.season = c.season AND s.key = c.player_id"""
     players = f"""

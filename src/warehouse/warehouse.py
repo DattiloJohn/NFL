@@ -33,6 +33,7 @@ from src.players.college import build_college_player_season, build_college_playe
 from src.players.college_cards import build_college_cards
 from src.players.college_games import build_college_games
 from src.players.college_pff import build_college_pff_links, build_college_stat_cards
+from src.players.college_pff_season import build_college_pff_season
 from src.players.season_cards import build_gold
 from src.ras.load_bronze import GRAIN as RAS_GRAIN
 from src.ras.load_bronze import TABLE as RAS_TABLE
@@ -49,6 +50,7 @@ LAYER_BUILDERS: Final[dict[BuiltLayer, tuple[Callable[[duckdb.DuckDBPyConnection
         build_college_players,
         build_college_games,
         build_college_pff_links,
+        build_college_pff_season,
         build_athletic_testing,
     ),
     "gold": (
@@ -78,6 +80,7 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     "silver.college_player_game": ("game_id", "team", "player_id"),
     "silver.college_pff_teams": ("franchise_id",),
     "silver.college_pff_players": ("season", "player_id"),
+    "silver.college_pff_season": ("season", "player_id"),
     "silver.athletic_testing": ("prospect_id",),
     "gold.athletic_testing": ("player_id", "stat"),
     "gold.college_athletic_testing": ("player_id", "stat"),

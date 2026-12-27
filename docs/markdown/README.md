@@ -120,6 +120,7 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | PFR advanced (pressure) | 2018 | |
 | FTN charting | 2022 | |
 | College box scores, teams and schedule (`bronze.cfb_*`) | 2004 | ESPN. Only games with an FBS team; season totals start in 2008 (§5). Defensive lines are few before 2023 and are used from 2024 |
+| College play-by-play totals (`bronze.cfb_adv_*`) | 2004 | SportsDataverse's EPA, success, expected completions and win probability per game, by passer, rusher, receiver and team. Used from 2008. 2005 and 2013 have next to no sacks, and receivers are incomplete before 2025 (§5) |
 | PFF API, college season totals (`bronze.pff_college_*`) | 2014 | FBS and lower levels, bowls included. Local only, as below |
 | NFL Combine (`bronze.nfl_combine`) | 2000 | Pro Football Reference's, about 330 players a year. The 2021 rows are pro day figures (no combine workouts that year) |
 | Relative Athletic Score (`bronze.ras_prospects`) | 1987 | ras.football, by Kent Lee Platte: score and measurements, from pro days where there was no combine. Few undrafted players before 2010. Saved by hand (§5) |
@@ -224,7 +225,10 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   but for one or two scheduled non-conference games between members. Army-Navy never
   counts, nor does California-Colorado 2011, which was played as a non-conference game.
 * Defense is NULL before 2024 (ESPN has it for about half of 2023's games and few before), and punts
-  inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles are not used.
+  inside the 20 and touchbacks are NULL in 2008-2013 and 2015-2020, which ESPN fills with zeros. Fumbles start in 2016, kick returns in 2009.
+* The columns of plays (`pass_epa`, `rush_epa`, `target_epa`, a team's `epa`...) are SportsDataverse's. Its player rows
+  have a name and no id, so they join on game, team and name; two teammates of one name get NULL. Passing
+  figures are NULL in 2013 (no sacks) and targets before 2025.
 
 **PFF on college players** (`src/players/college_pff.py`; these tables are local only), from 2014:
 
@@ -235,6 +239,9 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   and any spelling of the name. Two possible matches are left out. Where the id would change between seasons, only the
   seasons of the usual one count. Of the qualified seasons 99.7-100% match (kickers 98.8%, as PFF has no
   field goals before 2016; checked 2026-12-24).
+* `silver.college_pff_season` (`college_pff_season.py`) holds PFF's season totals that stand in for an NFL card
+  statistic, NULL in the seasons PFF did not chart: rushing and receiving first downs and zone runs start in 2015,
+  field goals and punting in 2016, contested catches in 2017, receiving against man and zone in 2018, the rest in 2014.
 * No scheduled job refreshes PFF's college reports: run `python3 -m src.pff.api_load --college` (§1), then the warehouse.
 
 **Athletic testing** (`src/players/athletic_testing.py`, `src/ras/load_bronze.py`):
@@ -273,6 +280,17 @@ against FBS players of the role or FBS teams:
   `gold.college_team_season` (record, points and yardage), `gold.college_team_season_card` and
   `gold.college_card_statistics` (the list of statistics). `player_id` is ESPN's college id here, while in
   `gold.college_player_season` it is the NFL id.
+* **The card has the NFL card's statistics**, under the same label, section, order, format and direction (taken from
+  `season_cards.ALL_STATS`), wherever college data supplies them. `NOT_HELD` in `college_cards.py` lists the others
+  with the reason: red zone, third down, two-minute, shotgun, no-huddle and explosive passes (no plays held), Next Gen
+  Stats, Pro Football Reference's charting and PFF's team report. A test fails if an NFL statistic is in neither place.
+  Some of the college card's own remain (NCAA passing efficiency, scrimmage yards).
+* Sources: ESPN's box scores, SportsDataverse's play totals (shown only if they cover 90% of a player's attempts or
+  carries, or of a team's games) and PFF's season totals. Before using PFF's figure for an NFL one, the two were compared on NFL
+  players: sacks, depth of target, catch rate, first downs, snap share and the like correlate at 0.9 or more. Pressured
+  (0.68), blitzed (0.81) and play-action (0.89) rates do not, so their label ends in `(PFF)`. So do punts inside the 20, which PFF counts 8% higher (r = 0.97). Outside runs, targets over the middle, and quarterback hit and hurry rates were too far off to use.
+* College EPA comes from another model than nflverse's: compare it among college players only. SportsDataverse's completion % over expected is not used: its expected rate ignores the depth of the throw (r = 0.04; the NFL's -0.72), so it repeats completion % (r = 0.96). A scramble is a run in the college plays and a dropback in the NFL's, which the labels say. A receiver's touchdown rate is
+  per target, as in the NFL (from 2014; it was per catch). PPR points start in 2016, with fumbles, and leave out two-point conversions.
 * A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
   together), DEF (from 2024, all defenders together), K and P. One player can have several; kickers, punters
   and anyone who ran, caught or threw are defenders too only from ten defensive plays.
@@ -280,7 +298,7 @@ against FBS players of the role or FBS teams:
   catches, as Travis Hunter; ED, DI, LB, CB or S for DEF) and
   `pff_percentile` the rank within it. Both are paid data, hosted for college (§13).
 * Qualified, per team game with a box score: 14 pass attempts, 6.25 carries, 1.875 receptions, half the games
-  for a defender, 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
+  for a defender (and ten snaps a game for PFF's statistics, so `qualified` can differ between his rows), 1 field goal try, 2.5 punts. Percentiles do not adjust for the schedule.
 * The build fails unless it reproduces the published totals above and four team records (LSU 2019, Alabama
   2020, Georgia 2022, Ohio State 2014).
 
@@ -516,9 +534,9 @@ Settings → **Football** picks **NFL** (the default) or **College**, on the pub
 tables the Explorer and Data tabs list, sets the title (NFL Analysis or College Football Analysis) and is
 saved in the browser. College tables are `bronze.cfb_*`, `bronze.pff_college_*` and `college_*` in silver and
 gold. Both have the same tabs. College's Games, Percentile card, Leaderboard and Stat stability read
-`college_*` tables (§6): ESPN's box scores from 2008, bowls and playoffs included, with no EPA or betting lines.
+`college_*` tables (§6): ESPN's box scores and play-by-play EPA from 2008, bowls and playoffs included, with no betting lines.
 The cards and leaderboard also have PFF's statistics from 2014 and its positions (wide receivers and
-tight ends, five kinds of defender), ranked within the position; Stat stability uses ESPN's alone. Its player page has the career grid, similar players, rolling trend and game log.
+tight ends, five kinds of defender), ranked within the position; Stat stability leaves PFF's out, as they are season totals. Its player page has the career grid, similar players, rolling trend and game log.
 A link to a card opens the football it is of (college ids are all digits); a link to a tab keeps the choice. A query can still name a table of the other one, and an
 NFL player keeps his College panel. Each choice keeps its own chart, query text, run history and joins. Saved
 queries and charts are also separate on the public site; the local server keeps one list for both. Code: `00a_nfl_or_college.js` and
@@ -836,7 +854,7 @@ without signing in**, and it has no "Ask AI" box. It does not host the betting p
 
 **The only PFF data hosted is college's** (since 2026-12-24, so anyone can download it): the College cards'
 and leaderboard's statistics and positions, in `gold.college_player_stat_card`, `college_team_stat_card`,
-`college_stat_catalogue` and the `pff_*` columns of `college_player_season_card` (`PUBLIC_PFF`). PFF's ids,
+`college_stat_catalogue`, `college_player_season_card` (some of its statistics from PFF have no `pff_` prefix, as they carry the NFL statistic's name) and `college_card_statistics` (`PUBLIC_PFF`). PFF's ids,
 its raw college tables (so the public College panel has no PFF grades) and all NFL PFF data stay local.
 RAS (`*.athletic_testing`, `college_athletic_testing`, `bronze.ras_prospects`) is hosted, with credit and a link on the
 cards; its site states no terms of reuse (checked 2026-12-26). To take it down, delete `data/raw/ras/`, drop

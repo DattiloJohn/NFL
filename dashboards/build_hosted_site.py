@@ -35,7 +35,13 @@ LOCAL_TABLES: Final[tuple[str, ...]] = ("bronze.cfb_", "silver.college_pff_")
 """How the names of the tables never hosted start, besides ``pff_``: raw college games and PFF's ids."""
 PUBLIC_PFF: Final[frozenset[str]] = frozenset(
     f"gold.college_{name}"
-    for name in ("player_season_card", "player_stat_card", "team_stat_card", "stat_catalogue")
+    for name in (
+        "player_season_card",
+        "card_statistics",
+        "player_stat_card",
+        "team_stat_card",
+        "stat_catalogue",
+    )
 )
 """The only tables hosted with their PFF columns and statistics: the College cards and leaderboard."""
 PFF_STAT: Final[str] = "stat LIKE 'pff!_%' ESCAPE '!'"

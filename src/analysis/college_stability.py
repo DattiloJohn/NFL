@@ -1,7 +1,8 @@
-"""The stat-stability study for college football: every statistic of the college percentile card.
+"""The stat-stability study for college football: the college percentile card's statistics.
 
 One game is one item, as for the NFL's card statistics: by sample size a statistic is its figure in
-each game, and a season is the card's value for a qualified player. The mathematics and the names
+each game, and a season is the card's value for a qualified player. PFF's are season totals, with no
+figure of a game, so they are not in the study. The mathematics and the names
 of the functions are :mod:`src.analysis.stat_stability`'s, so the page builder uses either module.
 """
 
@@ -26,9 +27,8 @@ from src.analysis.stat_stability import (
     stabilization_point,
 )
 from src.players.college_cards import (
-    CARD_STATS,
+    GAME_STATS,
     PLAYER_ROLES,
-    SOURCE,
     CollegeRole,
     stats_of,
     values_sql,
@@ -100,12 +100,12 @@ STATS: Final[dict[str, CollegeStudyStat]] = {
         label=entry.label,
         entities=tuple(role.lower() for role in entry.roles),
         definition=f"{entry.label}, as on the percentile card. By sample size one game is one item "
-        f"(that game's figure); a season is the card's value. Source: {SOURCE}.",
+        f"(that game's figure); a season is the card's value. Source: {entry.source}.",
     )
-    for entry in CARD_STATS
+    for entry in GAME_STATS
 }
 CARD_SECTIONS: Final[dict[tuple[str, str], str]] = {
-    (role.lower(), entry.stat): entry.section for entry in CARD_STATS for role in entry.roles
+    (role.lower(), entry.stat): entry.section for entry in GAME_STATS for role in entry.roles
 }
 
 
@@ -125,7 +125,7 @@ def season_minimum_events(name: str, entity: str) -> None:
 
 def games_sql(role: CollegeRole) -> str:
     """Each game of ``role``'s player-seasons (or teams) with every card statistic of that game."""
-    values = values_sql(stats_of(role))
+    values = values_sql(stats_of(role, GAME_STATS))
     if role == "TEAM":
         return f"""
             SELECT team AS player_id, season, game_id, any_value(game_number) AS team_game, {values}

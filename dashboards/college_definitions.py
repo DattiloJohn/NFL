@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final
 
+from dashboards.college_play_definitions import PLAY_TOTALS_COLUMNS
 from dashboards.testing_definitions import CARD_COLUMNS
-from src.players.college_cards import stats_of
+from src.players.college_cards import CARD_STATS, stats_of
 
 _IDS: Final[Mapping[str, str]] = {
     "season": "Season, named by the year it starts in; bowls and playoffs belong to it.",
@@ -82,6 +83,60 @@ _BOX: Final[Mapping[str, str]] = {
     "carries": "Carries, sacks included (the college rule).",
     "rushing_yards": "Rushing yards, less the yards lost on sacks (the college rule).",
     "rushing_tds": "Rushing touchdowns.",
+    "fumbles_lost": "Fumbles lost to the opponent; empty before 2016, when ESPN's box scores have no fumbles.",
+}
+
+_MORE_BOX: Final[Mapping[str, str]] = {
+    "fg_made": "Field goals made.",
+    "fg_attempts": "Field goals tried.",
+    "fg_long": "Longest field goal made, in yards; 0 without one.",
+    "xp_made": "Extra points made.",
+    "xp_attempts": "Extra points tried.",
+    "kicking_points": "Points from field goals and extra points.",
+    "punts": "Punts.",
+    "punt_yards": "Punting yards.",
+    "punt_long": "Longest punt, in yards; 0 without one.",
+    "punts_inside_20": "Punts stopped inside the opponent's 20; empty in 2008-2013 and 2015-2020, which ESPN fills with zeros.",
+    "punt_touchbacks": "Punts for a touchback; empty in the same seasons as punts_inside_20.",
+    "tackles": "Tackles, solo and assisted; every defensive column is empty before 2024.",
+    "solo_tackles": "Solo tackles.",
+    "sacks": "Sacks; a shared one counts half.",
+    "tackles_for_loss": "Tackles behind the line of scrimmage; a shared one counts half.",
+    "passes_defended": "Passes defended.",
+    "hurries": "Quarterback hurries.",
+    "defensive_tds": "Touchdowns scored on defense.",
+    "interceptions_caught": "Interceptions made on defense.",
+    "interception_yards": "Yards on interception returns; empty before 2024.",
+    "fumbles_recovered": "Fumbles recovered, his own side's included; empty before 2016.",
+    "punt_returns": "Punts returned.",
+    "punt_return_yards": "Punt return yards.",
+    "kickoff_returns": "Kickoffs returned; empty in 2008, which has them for one game in nine.",
+    "kickoff_return_yards": "Kickoff return yards; empty in 2008.",
+}
+
+_PLAYS: Final[Mapping[str, str]] = {
+    "pass_plays": "Pass attempts and sacks, scrambles left out (SportsDataverse, from ESPN's play-by-play, as the other columns of plays; matched on game, team and name, empty without a match); this and the other passing EPA columns are empty in 2013, whose play-by-play has next to no sacks.",
+    "pass_epa": "Expected points added on his pass attempts and sacks.",
+    "pass_successes": "Pass plays with a positive EPA.",
+    "pass_wpa": "Win probability added on his pass plays; 1 is a whole win.",
+    "rush_plays": "Carries in the play-by-play.",
+    "rush_epa": "Expected points added on his carries.",
+    "rush_successes": "Carries with a positive EPA.",
+    "rush_wpa": "Win probability added on his carries.",
+    "play_targets": "Targets in the play-by-play; the target columns start in 2025, as incomplete passes often name no receiver before.",
+    "target_epa": "Expected points added on his targets.",
+    "target_wpa": "Win probability added on his targets.",
+}
+
+_TEAM_PLAYS: Final[Mapping[str, str]] = {
+    "plays": "Plays from scrimmage (SportsDataverse, from ESPN's play-by-play, as the other columns of plays). Those that count passes are empty in 2013, whose play-by-play has next to no sacks.",
+    "epa": "Expected points added on plays from scrimmage.",
+    "successes": "Plays from scrimmage with a positive EPA.",
+    "dropbacks": "Pass plays, sacks included; a scramble is a run here.",
+    "dropback_epa": "Expected points added on pass plays.",
+    "rushes": "Runs, scrambles included, kneel-downs left out.",
+    "rushes_epa": "Expected points added on those runs.",
+    "rushes_stuffed": "Those runs stopped at or behind the line of scrimmage.",
 }
 
 _GAME: Final[Mapping[str, str]] = {
@@ -127,6 +182,7 @@ _LONG: Final[Mapping[str, str]] = {
 _ROLE: Final = "What he did that season, as a box score names no position: QB, RB, REC (receivers and tight ends), DEF (from 2024), K or P; TEAM for a team."
 
 COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
+    **PLAY_TOTALS_COLUMNS,
     "bronze.cfb_player_games": {
         **_IDS,
         **_GAME_STATS,
@@ -265,9 +321,11 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "conference_game": "Whether it was a conference game, title games aside: ESPN's marking from 2014, before it whether both teams were in one conference.",
         "has_box_score": "Whether ESPN has a box score for the team; its totals are empty without one.",
         **_BOX,
+        **_MORE_BOX,
+        **_TEAM_PLAYS,
         **{
             f"opponent_{name}": f"By the opponent: {text[0].lower()}{text[1:]}"
-            for name, text in _BOX.items()
+            for name, text in {**_BOX, **_TEAM_PLAYS}.items()
         },
     },
     "silver.college_player_game": {
@@ -278,25 +336,8 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "receptions": "Receptions.",
         "receiving_yards": "Receiving yards.",
         "receiving_tds": "Receiving touchdowns.",
-        "fg_made": "Field goals made.",
-        "fg_attempts": "Field goals tried.",
-        "fg_long": "Longest field goal made, in yards; 0 without one.",
-        "xp_made": "Extra points made.",
-        "xp_attempts": "Extra points tried.",
-        "kicking_points": "Points from field goals and extra points.",
-        "punts": "Punts.",
-        "punt_yards": "Punting yards.",
-        "punt_long": "Longest punt, in yards; 0 without one.",
-        "punts_inside_20": "Punts stopped inside the opponent's 20; empty in 2008-2013 and 2015-2020, which ESPN fills with zeros.",
-        "punt_touchbacks": "Punts for a touchback; empty in the same seasons as punts_inside_20.",
-        "tackles": "Tackles, solo and assisted; every defensive column is empty before 2024.",
-        "solo_tackles": "Solo tackles.",
-        "sacks": "Sacks; a shared one counts half.",
-        "tackles_for_loss": "Tackles behind the line of scrimmage; a shared one counts half.",
-        "passes_defended": "Passes defended.",
-        "hurries": "Quarterback hurries.",
-        "defensive_tds": "Touchdowns scored on defense.",
-        "interceptions_caught": "Interceptions made on defense.",
+        **_MORE_BOX,
+        **_PLAYS,
     },
     "gold.college_player_season_card": {
         **_CARD,
@@ -317,6 +358,15 @@ COLLEGE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "player_id": "ESPN's college player id, as text.",
         "pff_id": "PFF's player id, the same in college and the NFL: from nflverse for those who reached it, else matched on season, school and name.",
         "pff_position": "PFF: the position he played most that season (ED edge, DI interior line, HB running back).",
+    },
+    "silver.college_pff_season": {
+        "season": _CARD["season"],
+        "player_id": "ESPN's college player id, as text.",
+        **{
+            entry.stat: f"PFF: {entry.label.removesuffix(' (PFF)')}, bowls included; empty where PFF did not chart the season."
+            for entry in CARD_STATS
+            if not entry.sql
+        },
     },
     "gold.college_player_stat_card": {
         **_LONG,

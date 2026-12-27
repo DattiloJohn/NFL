@@ -11,6 +11,8 @@ from src.analysis import college_stability
 from src.analysis import stat_stability as nfl_stability
 from src.players.college_cards import (
     CARD_STATS,
+    GAME_STATS,
+    NOT_HELD,
     card_catalogue,
     player_season_card_select,
     stats_of,
@@ -22,6 +24,8 @@ from src.players.college_games import (
     college_player_game_select,
     college_team_game_select,
 )
+from src.players.college_pff_season import REPORTS, pff_season_select
+from src.players.season_cards import ALL_STATS
 
 BOX_FIELDS = (
     "completions/passingAttempts",
@@ -50,7 +54,21 @@ BOX_FIELDS = (
     "passesDefended",
     "hurries",
     "defensiveTouchdowns",
+    "interceptionYards",
+    "fumblesLost",
+    "fumblesRecovered",
+    "puntReturns",
+    "puntReturnYards",
+    "kickReturns",
+    "kickReturnYards",
 )
+PLAY_LINES = {
+    "passing": ("passer", '30 AS "Att", 2 AS "Sck", 6.4 AS "EPA", '
+                '0.5 AS "SR", 0.1 AS "WPA"'),
+    "rushing": ("rusher", '20 AS "Car", 2.0 AS "EPA", 0.4 AS "SR", 0.1 AS "WPA"'),
+    "receiving": ("receiver", '9 AS "Tar", 3.0 AS "EPA", 0.1 AS "WPA"'),
+}  # fmt: skip
+"""One line per game of SportsDataverse's play totals: (its player column's prefix, the figures)."""
 PASSER, RUSHER, CATCHER, TACKLER, PUNTER = range(11, 16)
 
 
@@ -140,11 +158,30 @@ def connection() -> Iterator[duckdb.DuckDBPyConnection]:
                 "punting",
                 {"punts": "4", "puntYards": "180", "puntsInside20": "0", "touchbacks": "0"},
             )
-        connection.register("_college_catalogue", card_catalogue())
+        for (part, (kind, figures)), athlete in zip(
+            PLAY_LINES.items(), (PASSER, RUSHER, CATCHER), strict=True
+        ):
+            connection.execute(
+                f"CREATE TABLE bronze.cfb_adv_{part} AS SELECT 1 AS pos_team_id, game_id, season, "
+                f"'Player {athlete}' AS {kind}_player_name, {figures} "
+                "FROM bronze.cfb_games WHERE game_id IN (1, 2, 3, 4)"
+            )
+        connection.execute(
+            "CREATE TABLE bronze.cfb_adv_team AS SELECT 1 AS pos_team_id, game_id, season, "
+            '70 AS scrimmage_plays, 7.0 AS "EPA_overall_offense", 40 AS passes, 30 AS rushes, '
+            '6.0 AS "EPA_passing_overall", 1.0 AS "EPA_rushing_overall", 6 AS rushing_stuff '
+            "FROM bronze.cfb_games WHERE game_id IN (1, 2, 3, 4)"
+        )
+        connection.execute(
+            "CREATE TABLE bronze.cfb_adv_situational AS "
+            'SELECT pos_team_id, game_id, 28 AS "EPA_success" FROM bronze.cfb_adv_team'
+        )
+        connection.register("_college_catalogue", card_catalogue().drop(columns="source"))
         connection.execute(
             "CREATE TABLE silver.college_pff_players "
             "(season INTEGER, player_id VARCHAR, pff_id VARCHAR, pff_position VARCHAR)"
         )
+        connection.execute(f"CREATE TABLE silver.college_pff_season AS {pff_season_select(())}")
         for name, select in (
             ("silver.college_games", college_games_select),
             ("silver.college_team_game", college_team_game_select),
@@ -212,6 +249,128 @@ def test_card_values_of_a_season(connection: duckdb.DuckDBPyConnection) -> None:
     assert values["passing_efficiency"] == pytest.approx(152)
 
 
+OTHER_LABELS = {
+    "epa_per_dropback": "EPA per dropback (no scrambles)",
+    "dropback_success_rate": "Dropback success % (no scrambles)",
+    "air_yards_per_attempt": "Air yards per attempt (PFF)",
+    "pressure_rate": "Pressured % (PFF)",
+    "blitzed_rate": "Blitzed % (PFF)",
+    "time_to_throw": "Time to throw (s, PFF)",
+    "play_action_rate": "Play-action % (PFF)",
+    "offense_pass_epa": "EPA per dropback (no scrambles)",
+    "offense_rush_epa": "EPA per rush (with scrambles)",
+    "dropback_rate": "Dropback % (no scrambles)",
+    "defense_pass_epa": "EPA per dropback allowed (no scrambles)",
+    "defense_rush_epa": "EPA per rush allowed (with scrambles)",
+    "pff_stuff_rate": "Run stuff % (with scrambles)",
+}
+"""The NFL statistics college measures another way; every other label must be the NFL's."""
+
+
+def test_every_nfl_card_statistic_is_on_the_college_card_or_listed_as_missing() -> None:
+    renamed = {
+        "pff_offensive_turnovers": "offense_turnovers",
+        "pff_passer_rating": "offense_passer_rating",
+        "pff_defensive_turnovers": "defense_takeaways",
+        "pff_passer_rating_allowed": "defense_passer_rating",
+        "pff_stuff_rate": "defense_stuff_rate",
+        ("win_probability_added", "RB"): "rush_win_probability_added",
+        ("win_probability_added", "REC"): "target_win_probability_added",
+    }
+    college = {(role, entry.stat): entry for entry in CARD_STATS for role in entry.roles}
+    for entry in ALL_STATS:
+        for nfl_role in entry.roles:
+            role = "REC" if nfl_role in ("WR", "TE") else nfl_role
+            name = renamed.get((entry.stat, role), renamed.get(entry.stat, entry.stat))
+            held = college.get((role, name))  # type: ignore[arg-type]
+            assert (held is None) == (entry.stat in NOT_HELD), (role, entry.stat)
+            if held:
+                assert held.label == OTHER_LABELS.get(entry.stat, entry.label)
+                assert (held.direction, held.number_format) == (
+                    entry.direction,
+                    entry.number_format,
+                )
+
+
+def test_play_figures_join_on_the_name_and_need_most_of_the_plays(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    def card(season: int, player: int) -> dict[str, float]:
+        return dict(
+            connection.execute(
+                f"SELECT stat, value FROM ({player_season_card_select()}) "
+                f"WHERE season = {season} AND player_id = '{player}'"
+            ).fetchall()
+        )
+
+    passer = card(2024, PASSER)
+    assert passer["epa_per_dropback"] == pytest.approx(0.2)  # 6.4 over 30 attempts and 2 sacks
+    assert passer["dropback_success_rate"] == pytest.approx(50)
+    assert card(2024, RUSHER)["rush_epa_per_carry"] == pytest.approx(0.1)
+    assert "epa_per_target" not in card(2024, CATCHER)  # targets are complete from 2025
+    # two teammates of one name: neither can be told apart in one of the three games
+    line(connection, (2024, 2), 99, "rushing", {"rushingAttempts": "1", "rushingYards": "1"})
+    connection.execute(
+        f"UPDATE bronze.cfb_player_games SET athlete_name = 'Player {RUSHER}' WHERE athlete_id = 99"
+    )
+    connection.execute(
+        f"CREATE OR REPLACE TABLE silver.college_player_game AS {college_player_game_select()}"
+    )
+    rusher = card(2024, RUSHER)
+    assert "rush_epa_per_carry" not in rusher and rusher["carries"] == 60
+
+
+def test_a_season_without_sacks_in_its_plays_has_no_passing_epa() -> None:
+    assert "season NOT IN (2005, 2013)" in college_player_game_select()
+    assert "plays.season NOT IN (2005, 2013)" in college_team_game_select()
+
+
+def test_team_epa_is_over_all_its_plays(connection: duckdb.DuckDBPyConnection) -> None:
+    row = connection.execute(
+        "SELECT offense_epa_per_play, offense_success_rate, offense_pass_epa, defense_epa_per_play "
+        "FROM gold.college_team_season WHERE team = '1' AND season = 2024"
+    ).fetchone()
+    assert row == (pytest.approx(0.1), pytest.approx(40), pytest.approx(0.15), None)
+
+
+def test_a_season_pff_did_not_chart_is_empty() -> None:
+    """The first seasons of PFF's figures, and a defender's snaps before he is ranked on them."""
+    with duckdb.connect() as connection:
+        connection.execute("CREATE SCHEMA silver; CREATE SCHEMA bronze")
+        connection.execute(
+            "CREATE TABLE silver.college_pff_players AS "
+            "SELECT unnest([2014, 2018]) AS season, 'a' AS player_id, '7' AS pff_id"
+        )
+        connection.execute(
+            "CREATE TABLE bronze.pff_college_rushing_summary AS SELECT season, 7 AS player_id, "
+            "50 AS attempts, 5 AS explosive, 10 AS first_downs, 20 AS zone_attempts, 20 AS gap_attempts, "
+            "70.0 AS grades_run, 3.0 AS yco_attempt, 60.0 AS elusive_rating, 30.0 AS breakaway_percent "
+            "FROM silver.college_pff_players"
+        )
+        rows = connection.execute(
+            "SELECT season, explosive_run_rate, rushing_first_downs, pff_zone_run_rate, targets "
+            f"FROM ({pff_season_select(['rushing_summary'])}) ORDER BY season"
+        ).fetchall()
+    assert rows == [(2014, 10.0, None, None, None), (2018, 10.0, 10.0, 50.0, None)]
+    assert "rushing_summary" in REPORTS
+
+
+def test_a_defender_is_ranked_on_pff_only_with_enough_snaps(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    connection.execute(
+        "INSERT INTO silver.college_pff_season (season, player_id, defense_snaps, pressures) "
+        f"VALUES (2024, '{TACKLER}', 20, 3)"
+    )
+    ranked = dict(
+        connection.execute(
+            f"SELECT stat, qualified FROM ({player_season_card_select()}) WHERE role = 'DEF' "
+            "AND stat IN ('tackles', 'pressures')"
+        ).fetchall()
+    )
+    assert ranked == {"tackles": True, "pressures": False}
+
+
 def test_a_teams_season_counts_the_bowl(connection: duckdb.DuckDBPyConnection) -> None:
     rows = connection.execute(
         "SELECT season, wins, losses, conference_wins, points_for, offense_passing_yards_per_game, "
@@ -223,7 +382,7 @@ def test_a_teams_season_counts_the_bowl(connection: duckdb.DuckDBPyConnection) -
 def test_every_statistic_is_on_the_catalogue_and_in_the_study() -> None:
     catalogue = card_catalogue()
     assert not catalogue.duplicated(["role", "stat"]).any()
-    assert set(college_stability.STATS) == {entry.stat for entry in CARD_STATS}
+    assert set(college_stability.STATS) == {entry.stat for entry in GAME_STATS}
     for entity in college_stability.ENTITIES:
         target = college_stability.SEASON_TARGETS[entity]
         assert entity in college_stability.STATS[target].entities
@@ -317,7 +476,7 @@ def test_the_studys_games_add_up_to_the_card(
     role = {"qb": "QB", "def": "DEF", "team": "TEAM"}[entity]
     games = connection.execute(college_stability.games_sql(role)).df()  # type: ignore[arg-type]
     assert not games.duplicated(["player_id", "season", "game_id"]).any()
-    assert {entry.stat for entry in stats_of(role)} <= set(games.columns)  # type: ignore[arg-type]
+    assert {entry.stat for entry in stats_of(role, GAME_STATS)} <= set(games.columns)  # type: ignore[arg-type]
     if entity == "qb":
         assert games.loc[games["season"] == 2024, "passing_yards"].sum() == 750
 

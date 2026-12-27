@@ -69,21 +69,11 @@ const FRONT_SEVEN_PICKS = { pff_defense_summary__grades_defense: "PFF defense gr
 const COVERAGE_PICKS = { pff_defense_summary__grades_defense: "PFF defense grade", pff_defense_summary__grades_coverage_defense: "PFF coverage grade",
   pff_defense_summary__grades_tackle: "PFF tackling grade", pff_coverage_summary__yards_per_coverage_snap: "Yards allowed per coverage snap",
   pff_coverage_summary__catch_rate: "Catch % allowed" };
-const COLLEGE_GRADE = { pff_offense_summary__grades_offense: "PFF offense grade" };
-const PFF_PICKS = OWN ? {   // college's main card has none of PFF's, so the headline ones are here too
-  QB: { ...COLLEGE_GRADE, pff_passing_summary__grades_pass: "PFF passing grade", pff_passing_summary__btt_rate: "Big-time throw %",
-    pff_passing_summary__twp_rate: "Turnover-worthy play %", pff_passing_summary__accuracy_percent: "Adjusted completion %",
-    pff_passing_summary__pressure_to_sack_rate: "Pressure-to-sack %", pff_passing_summary__avg_time_to_throw: "PFF average time to throw (s)",
-    pff_passing_summary__avg_depth_of_target: "PFF average depth of target" },
-  RB: { ...COLLEGE_GRADE, pff_rushing_summary__grades_run: "PFF running grade", pff_rushing_summary__yco_attempt: "Yards after contact per carry",
-    pff_rushing_summary__avoided_tackles: "Avoided tackles on runs", pff_rushing_summary__elusive_rating: "Elusive rating",
-    pff_rushing_summary__breakaway_percent: "Breakaway run yards %", pff_receiving_summary__yprr: "Yards per route run" },
-  REC: { ...COLLEGE_GRADE, pff_receiving_summary__grades_pass_route: "PFF route-running grade", pff_receiving_summary__grades_hands_drop: "PFF hands grade",
-    pff_receiving_summary__yprr: "Yards per route run", pff_receiving_summary__drop_rate: "Drop %",
-    pff_receiving_summary__contested_catch_rate: "Contested catch %", pff_receiving_summary__slot_rate: "Slot snap %", ...RECEIVER_PICKS },
+const PFF_PICKS = OWN ? {   // as the NFL's; what is missing here has a row of its own on college's main card
+  RB: { pff_rushing_summary__yards_after_contact: "Yards after contact", pff_rushing_summary__avoided_tackles: "Avoided tackles on runs" },
   PED: FRONT_SEVEN_PICKS, PDI: FRONT_SEVEN_PICKS, PCB: COVERAGE_PICKS, PS: COVERAGE_PICKS, DEF: { ...FRONT_SEVEN_PICKS, ...COVERAGE_PICKS },
   K: { pff_kicking_summary__average_hangtime: "Kickoff hang time (s)" },
-  P: { pff_punting_summary__average_hangtime: "Punt hang time (s)", pff_punting_summary__average_net_yards: "Net yards per punt" },
+  P: { pff_punting_summary__average_hangtime: "Punt hang time (s)" },
 } : {
   QB: { pff_position_passing__accuracy_oe: "Accuracy over expected",
     pff_passing_summary__avg_time_to_throw: "PFF average time to throw (s)", pff_passing_summary__avg_depth_of_target: "PFF average depth of target" },
@@ -458,10 +448,9 @@ function cardCells({ kind, season, stats }) {
   const from = main => {
     const where = ["c.value IS NOT NULL", !team && roleFilter(kind, "c."), season && `c.season = ${season}`, stats && `c.stat IN (${quoted})`];
     // kickers' and punters' rates: one kick made is 100%, so those below the minimum follow the qualified
-    const rate = !main ? "s.section = 'Rates'" : OWN && ["K", "P"].includes(kind) ? "s.number_format <> 'int'" : "false";
     return `SELECT CAST(c.season AS INTEGER) AS season, c.team, c.stat, s.direction, c.value, CAST(c.percentile AS INTEGER) AS percentile,
         ${team ? "c.team AS id, c.team_name AS name, c.wins, c.losses, c.ties, true AS qualified" : "c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified"},
-        ${team ? "false" : `${rate} AND NOT c.qualified`} AS aside
+        ${team ? "false" : "s.section = 'Rates' AND NOT c.qualified"} AS aside
       FROM ${main ? team ? CARD_TABLES[2] : mainCardTable(kind) : team ? STAT_TABLES[1] : playerCardTable(kind)} c
       JOIN ${main ? CARD_TABLES[1] : STAT_TABLES[2]} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where.filter(Boolean).join(" AND ")}`;

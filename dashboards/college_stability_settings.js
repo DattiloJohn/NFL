@@ -11,11 +11,11 @@ const SPORT = {
     rec: { game: ["receiving_yards_per_game", "yards_per_reception"] },
     def: { game: ["tackles_per_game", "sacks"] },
     k: { game: ["fg_pct", "kicking_points_per_game"] },
-    p: { game: ["yards_per_punt", "inside_20_rate"] },
+    p: { game: ["yards_per_punt", "punts"] },
     team: { game: ["offense_yards_per_play", "defense_yards_per_play"] },
   },
   sectionOf: (entity, stat) => DATA.sections[entity][stat],
-  sections: ["Passing", "Rushing", "Receiving", "Total offense", "Tackling", "Pass rush", "Coverage", "Kicking", "Punting", "Record", "Offense", "Defense"],
+  sections: ["Record", "Offense", "Defense", "Passing", "Rushing", "Receiving", "Situations", "Usage and fantasy", "Total offense", "Tackling", "Pass rush", "Coverage", "Defensive totals", "Returns", "Rates", "Field goals", "Extra points", "Punting"],
   reading: [
     "“Without trends” measures each value against its season's average among the players in the sample, so a rise or fall every team shares does not count as telling players apart or as carrying over.",
     "Every statistic is counted in games: a game is its figure in one game, and a season is the percentile card's value for a player the card counts as qualified. Counting stats (yards, attempts, touchdowns) look stable within a few games mostly because starters and backups differ in playing time, not because of skill.",

@@ -25,7 +25,7 @@ def cards() -> Iterator[duckdb.DuckDBPyConnection]:
         connection.execute(
             "CREATE TABLE gold.card_statistics AS SELECT * FROM (VALUES ('QB', 'yards', 'higher'), "
             "('QB', 'interception_rate', 'lower'), ('QB', 'shotgun_rate', 'neutral'), "
-            "('TEAM', 'points', 'higher')) t(role, stat, direction)"
+            "('TEAM', 'points', 'higher')) t(role, stat, direction), (SELECT 'Passing' AS section)"
         )
         connection.execute(
             "CREATE TABLE gold.player_season_card (season INT, player_id VARCHAR, player_name VARCHAR, "
