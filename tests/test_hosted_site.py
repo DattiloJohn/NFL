@@ -9,11 +9,12 @@ from typing import Any
 
 import duckdb
 import pytest
+from sports_core.dashboard_export import export_type
 
 from dashboards import build_hosted_site as site
 from dashboards import build_stat_stability_dashboard as stability
 from dashboards import publish_hosted as hosted
-from dashboards.build_nfl_analysis_dashboard import ColumnEntry, Manifest, TableEntry, export_type
+from dashboards.build_nfl_analysis_dashboard import ColumnEntry, Manifest, TableEntry
 
 
 def table(directory: Path, name: str, select: str) -> TableEntry:

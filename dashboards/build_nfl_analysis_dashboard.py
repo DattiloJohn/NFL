@@ -20,14 +20,19 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import shutil
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field
+from sports_core.dashboard_export import (
+    Role,
+    column_role,
+    export_type,
+    is_nested,
+    quoted,
+    staged_folder,
+)
 from sports_core.dashboard_page import PageLook, page_template
 
 from dashboards.nfl_definitions import table_definitions
@@ -60,12 +65,6 @@ SCHEMAS: Final[tuple[str, ...]] = ("gold", "silver", "bronze")
 RANGE_READ_BYTES: Final[int] = 95_000_000
 """Files larger than this are read by the page in byte ranges, never loaded whole."""
 ZSTD_LEVEL: Final[int] = 9
-
-Role = Literal["numeric", "date", "category"]
-NUMERIC_PREFIXES: Final[tuple[str, ...]] = (
-    "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
-    "UINTEGER", "UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "REAL", "DECIMAL",
-)  # fmt: skip
 
 
 class _Frozen(BaseModel):
@@ -115,50 +114,6 @@ class Manifest(_Frozen):
     total_bytes: int
     tables: list[TableEntry]
     left_out: list[LeftOut] = []
-
-
-def column_role(column_type: str) -> Role:
-    """How the page offers a column: as a number, a date or time, or a category."""
-    if column_type.startswith(("DATE", "TIMESTAMP")):
-        return "date"
-    return "numeric" if column_type.startswith(NUMERIC_PREFIXES) else "category"
-
-
-def quoted(name: str) -> str:
-    """``name`` as a DuckDB identifier."""
-    return '"' + name.replace('"', '""') + '"'
-
-
-def is_nested(column_type: str) -> bool:
-    """Whether a column holds a record, list, map or JSON, which the page shows as text."""
-    return column_type.startswith(("STRUCT", "MAP", "UNION")) or column_type.endswith(("]", "JSON"))
-
-
-def export_type(column_type: str) -> str:
-    """The type a column is exported as: the browser reader has no 128-bit or TIME values."""
-    if column_type in ("HUGEINT", "UHUGEINT", "UBIGINT"):
-        return "DOUBLE"
-    if (
-        column_type.startswith(("TIME ", "INTERVAL"))
-        or column_type == "TIME"
-        or is_nested(column_type)
-    ):
-        return "VARCHAR"
-    return column_type
-
-
-@contextmanager
-def staged_directory(target: Path) -> Iterator[Path]:
-    """An empty folder beside ``target`` that replaces it only when the block succeeds."""
-    staging = target.with_name(f"{target.name}.staging")
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir()
-    try:
-        yield staging
-        shutil.rmtree(target, ignore_errors=True)
-        staging.rename(target)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _selected(column: str, column_type: str) -> str:
@@ -231,7 +186,7 @@ def export_snapshot() -> Manifest:
     target = DASHBOARD_DIRECTORY / PARQUET_FOLDER
     tables: list[TableEntry] = []
     left_out: list[LeftOut] = []
-    with staged_directory(target) as directory, connect(read_only=True) as connection:
+    with staged_folder(target) as directory, connect(read_only=True) as connection:
         connection.execute("SET enable_progress_bar = false")
         for table in warehouse_tables(connection):
             entry = export_table(connection, table, directory)

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import duckdb
+from sports_core.dashboard_export import quoted, staged_folder
 
 from dashboards import build_nfl_analysis_dashboard as local
 from dashboards import build_stat_stability_dashboard as stability
@@ -87,7 +88,7 @@ def filtered_table(
     if entry.table in PUBLIC_PFF or (len(kept) == len(entry.columns) and not card_rows):
         os.link(source, target)  # nothing to take out; the local files are replaced, never edited
         return entry
-    selected = ", ".join(local.quoted(column.name) for column in kept)
+    selected = ", ".join(quoted(column.name) for column in kept)
     where = f" WHERE NOT ({local_rows(entry.table)})" if card_rows else ""
     connection.execute(
         f"COPY (SELECT {selected} FROM read_parquet('{source}'){where}) TO '{target}' "
@@ -109,7 +110,7 @@ def filtered_table(
 def filtered_snapshot(manifest: local.Manifest, source: Path, target: Path) -> local.Manifest:
     """Write every hostable table of ``manifest`` from ``source`` to ``target``."""
     tables: list[local.TableEntry] = []
-    with local.staged_directory(target) as directory, duckdb.connect() as connection:
+    with staged_folder(target) as directory, duckdb.connect() as connection:
         connection.execute("SET enable_progress_bar = false")
         for entry in manifest.tables:
             if not is_local_table(entry.table):
