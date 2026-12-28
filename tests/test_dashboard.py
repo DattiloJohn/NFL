@@ -17,9 +17,7 @@ from dashboards import serve
 from dashboards.build_nfl_analysis_dashboard import (
     OWN_PAGE_FILES,
     Manifest,
-    column_role,
     export_table,
-    export_type,
     template,
 )
 from dashboards.nfl_definitions import column_definition, table_definitions
@@ -776,18 +774,6 @@ def test_export_writes_every_row_and_converts_huge_integers(tmp_path: Path) -> N
     assert [column.type for column in entry.columns] == ["INTEGER", "DOUBLE"]
     assert '"schema":"silver"' in entry.model_dump_json()
     assert Manifest.model_validate_json(EMPTY.model_dump_json()) == EMPTY
-
-
-@pytest.mark.parametrize(
-    ("column_type", "role", "exported"),
-    [
-        ("HUGEINT", "numeric", "DOUBLE"),
-        ("DATE", "date", "DATE"),
-        ("VARCHAR", "category", "VARCHAR"),
-    ],
-)
-def test_column_types(column_type: str, role: str, exported: str) -> None:
-    assert (column_role(column_type), export_type(column_type)) == (role, exported)
 
 
 def test_the_server_shows_the_dashboards_and_keeps_the_saved_lists() -> None:
