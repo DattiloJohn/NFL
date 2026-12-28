@@ -312,6 +312,16 @@ function ownTestingHeading(rows) {
   return rows.map(r => ofCombine(r) ? { ...r, section: heading } : r);
 }
 
+// the testing positions that make up each kind of card, for players without one; a bare PK is a kicker or a punter
+const TESTED_POSITIONS = { QB: ["QB"], RB: ["RB", "FB"], WR: ["WR"], TE: ["TE"], DL: ["DE", "DT"], LB: ["LB"], DB: ["CB", "S", "DB"],
+  K: ["K", "PK"], P: ["P", "PK"], PED: ["DE"], PDI: ["DT"], PLB: ["LB"], PCB: ["CB"], PS: ["S"] };
+
+/** A kind's testing positions that season; a split role without a position leaves out those its position kinds take. */
+function testedPositions(kind, season) {
+  const taken = isGeneral(kind) && !beforePositions(season, kind) ? positionNames(kind).flatMap(([key]) => TESTED_POSITIONS[key]) : [];
+  return (TESTED_POSITIONS[kind] ?? []).filter(position => !taken.includes(position));
+}
+
 /** Height in inches as feet, inches and eighths: 6′5⅜″. */
 function heightText(inches) {
   if (!isNum(inches)) return "—";
@@ -472,15 +482,25 @@ function cardCells({ kind, season, stats }) {
       JOIN ${main ? CARD_TABLES[1] : STAT_TABLES[2]} s ON s.role = '${baseRole(kind)}' AND s.stat = c.stat${main ? "" : " AND s.stat_group = c.stat_group"}
       WHERE ${where.filter(Boolean).join(" AND ")}${main ? "" : picksOnly(kind)}`;
   };
-  // athletic testing has no season: over all seasons a player has one row, beside his latest qualified season (or his latest)
+  // athletic testing has no season: over all seasons a player has one row, beside his latest qualified season (or his latest).
+  // It has no minimum either, so in the NFL everyone tested counts as qualified
   const tested = !team && TABLES.has(TESTING_TABLE) && (!stats || stats.some(stat => /^(ras|combine)(_|$)/.test(stat)));
   const testing = tested && `SELECT CAST(c.season AS INTEGER) AS season, c.team, t.stat, t.direction, t.value, CAST(t.percentile AS INTEGER) AS percentile,
-      c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, c.qualified, false AS aside
+      c.player_id AS id, c.player_name AS name, CAST(c.games AS INTEGER) AS games, ${OWN ? "c.qualified" : "true AS qualified"}, false AS aside
     FROM (SELECT season, team, player_id, player_name, games, bool_or(qualified) AS qualified FROM ${hasMainCard(kind) ? CARD_TABLES[0] : STAT_TABLES[0]}
       WHERE ${roleFilter(kind)}${season ? ` AND season = ${season}` : ""} GROUP BY season, team, player_id, player_name, games
       ${season ? "" : "QUALIFY row_number() OVER (PARTITION BY player_id ORDER BY bool_or(qualified) DESC, season DESC, games DESC, team) = 1"}) c
     JOIN ${TESTING_TABLE} t USING (player_id) WHERE t.value IS NOT NULL${stats ? ` AND t.stat IN (${quoted})` : ""}`;
-  return [hasMainCard(kind) && from(true), hasStatCards() && from(false), testing].filter(Boolean).join(" UNION ALL ");
+  // NFL prospects with no card of any kind or season: their draft class stands for the season, with no team or games
+  const positions = tested && !OWN ? testedPositions(kind, season) : [];
+  const cardless = [CARD_TABLES[0], STAT_TABLES[0]].filter(table => TABLES.has(table))
+    .map(table => `NOT EXISTS (SELECT 1 FROM ${table} c WHERE c.player_id = t.player_id)`);
+  const uncarded = positions.length > 0 && `SELECT CAST(t.draft_year AS INTEGER) AS season, NULL AS team, t.stat, t.direction, t.value,
+      CAST(t.percentile AS INTEGER) AS percentile, t.player_id AS id, t.player_name AS name, NULL AS games, true AS qualified, false AS aside
+    FROM ${TESTING_TABLE} t
+    WHERE t.value IS NOT NULL AND t.prospect_position IN (${positions.map(p => `'${p}'`).join(", ")})${season ? ` AND t.draft_year = ${season}` : ""}
+      ${stats ? `AND t.stat IN (${quoted})` : ""} AND ${cardless.join(" AND ")}`;
+  return [hasMainCard(kind) && from(true), hasStatCards() && from(false), testing, uncarded].filter(Boolean).join(" UNION ALL ");
 }
 
 const startLeaderboard = () => { leaderboard({
@@ -489,13 +509,15 @@ const startLeaderboard = () => { leaderboard({
   seasons: seasonsOf,
   cells: cardCells,
   facts: kind => kind === "TEAM" ? [["Record", false, r => `${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}`]]
-    : [["Team", false, r => esc(r.team)], ["Games", true, r => r.games]],
-  link: (row, kind) => ID_SHAPE.test(row.id ?? "") ? `<a href="#player=${row.id}&role=${kind}&season=${row.season}">${esc(row.name)}</a>` : esc(row.name),
+    : [["Team", false, r => esc(r.team ?? "—")], ["Games", true, r => r.games ?? "—"]],
+  link: (row, kind) => row.games !== null && ID_SHAPE.test(row.id ?? "") ? `<a href="#player=${row.id}&role=${kind}&season=${row.season}">${esc(row.name)}</a>` : esc(row.name),
   write: (row, stat) => (FORMATS[stat.number_format] || whole)(row.value),
   noun: (kind, many) => many ? plural(kindName(kind)) : kindName(kind),
   everyone: kind => kind === "TEAM",
 });
-  if (TABLES.has(TESTING_TABLE)) $("leaderboard-panel").querySelector(".pc-key").insertAdjacentHTML("beforeend", TESTING_NOTE);
+  const uncardedNote = OWN ? "" : "<div>Athletic testing includes every tested player and has no qualifying minimum; " +
+    "without an NFL card (— for team and games), Season is the draft class. A prospect listed only as PK is under kickers and punters</div>";
+  if (TABLES.has(TESTING_TABLE)) $("leaderboard-panel").querySelector(".pc-key").insertAdjacentHTML("beforeend", TESTING_NOTE + uncardedNote);
 };
 
 // ================================================================ the player page

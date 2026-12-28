@@ -3,6 +3,8 @@
 ``silver.athletic_testing`` has a row per tested prospect with the figures of both sources side by
 side, his NFL id and his ESPN college id; ``gold.athletic_testing`` (NFL players) and
 ``gold.college_athletic_testing`` hold them as card rows with a percentile within the position. The
+NFL table keeps every prospect, under a stand-in ``prospect_<n>`` id without an NFL one; the college
+table only those with a college id. The
 two sources are never mixed: RAS uses pro days where there was no combine, and its 40-yard times
 differ from the combine's in some years. Without RAS's file the tables hold the combine alone.
 
@@ -366,7 +368,8 @@ def _card_rows() -> SqlText:
         for m in COMBINE_MEASURES
     ]  # fmt: skip
     return " UNION ALL ".join(
-        f"SELECT player_id, athlete_id, player_name, draft_year, {position} AS position, "
+        f"SELECT prospect_id, player_id, athlete_id, player_name, draft_year, {position} AS position, "
+        "coalesce(combine_position, ras_position) AS prospect_position, "
         f"'{stat}' AS stat, {sql_string_literal(label)} AS label, {stat} AS value, "
         f"'{direction}' AS direction, '{number_format}' AS number_format, '{section}' AS section, "
         f"{sql_string_literal(source)} AS source, {order} AS sort_order FROM {SILVER}"
@@ -377,7 +380,7 @@ def _card_rows() -> SqlText:
 
 
 def card_select(own_id: str) -> SqlText:
-    """The card rows of the prospects with ``own_id``, each ranked against everyone tested.
+    """The card rows of the prospects where ``own_id`` is not NULL, each ranked against everyone tested.
 
     RAS is a percentile already, among the position up to his draft year. The others rank within the
     position over every draft year held.
@@ -393,8 +396,8 @@ def card_select(own_id: str) -> SqlText:
         ), scored AS (
             SELECT *, 100.0 * (below + equal / 2.0) / pool_size AS share FROM ranked
         )
-        SELECT CAST({own_id} AS VARCHAR) AS player_id, player_name, draft_year, position, stat, label,
-               value,
+        SELECT CAST({own_id} AS VARCHAR) AS player_id, player_name, draft_year, position,
+               prospect_position, stat, label, value,
                CASE WHEN position IS NULL OR pool_size < {MIN_POOL} THEN NULL ELSE CAST(greatest(1,
                    least(100, round(CASE WHEN stat = 'ras' THEN 10 * value
                                          WHEN direction = 'lower' THEN 100 - share
@@ -455,7 +458,8 @@ def build_athletic_testing(connection: duckdb.DuckDBPyConnection) -> None:
 @atomic_build
 def build_testing_cards(connection: duckdb.DuckDBPyConnection) -> None:
     """``gold.athletic_testing`` and ``gold.college_athletic_testing``."""
-    for table, own_id in ((NFL_CARD, "player_id"), (COLLEGE_CARD, "athlete_id")):
+    every_prospect = "coalesce(player_id, 'prospect_' || prospect_id)"
+    for table, own_id in ((NFL_CARD, every_prospect), (COLLEGE_CARD, "athlete_id")):
         build = TableBuild(
             table=table,
             layer="gold",

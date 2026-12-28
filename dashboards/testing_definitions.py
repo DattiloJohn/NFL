@@ -11,10 +11,11 @@ from src.players.athletic_testing import COMBINE_MEASURES, MEASURES
 _RAS: Final[str] = "ras.football"
 
 CARD_COLUMNS: Final[Mapping[str, str]] = {
-    "player_id": "nflverse (GSIS) player id.",
+    "player_id": "nflverse (GSIS) player id; prospect_<n> for a prospect with none (the number can change between builds).",
     "player_name": "Name in the testing source.",
     "draft_year": "Draft class he was tested for.",
     "position": "Position he is ranked at: the source's when he was tested, not his later one.",
+    "prospect_position": "His testing position, the combine's code else RAS's, the same on all his rows; the leaderboard files a player without an NFL card under it.",
     "stat": "Which figure the row holds: ras, ras_* (ras.football) or combine_* (NFL Combine; in 2021 pro days).",
     "label": "Name shown on the card.",
     "value": "The figure: inches, pounds, seconds or repetitions; RAS from 0 to 10.",

@@ -262,7 +262,9 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   prospect fits one player. Of the college cards' players whose last season was 2022-2024, 50% of receivers, 46% of defenders, 34%
   of quarterbacks and backs, 24% of punters and 14% of kickers have figures (2026-12-26): most others were never tested. Of
   the NFL cards' players since 2020, 91-98% have, but 58% of kickers and 76% of punters.
-* `gold.athletic_testing` (NFL) and `gold.college_athletic_testing` have a row per player and figure for the cards, with
+* `gold.athletic_testing` (NFL) and `gold.college_athletic_testing` have a row per player and figure for the cards.
+  The NFL table keeps **every tested prospect**, drafted or not: one with no NFL id has `player_id` `prospect_<n>`
+  (the number can change between builds). The college table keeps those with a college id. Each row has
   a percentile among **everyone tested at the position in any draft year**, the combine's among combine players. No
   percentile below 20 players. Sizes are neither good nor bad. RAS's own percentile is ten times the score,
   which ranks him up to his own draft year.
@@ -529,7 +531,19 @@ statistic starts at its smallest value, a neutral one at its largest, and ties s
 are always within their own season. **Qualified only** is on by default; without it, those below the card's
 minimum join, pale and with a †, so small samples can lead the rate statistics (in the kickers' and punters'
 Rates they follow the qualified, so one kick made does not lead). The card's hidden statistics do not
-affect the leaderboard. The table is shared (`28b_leaderboard.js` in sports-core's page);
+affect the leaderboard.
+
+On the NFL leaderboard the **RAS and combine** groups list every tested player, and **Qualified only** does not narrow
+them: testing does not depend on playing time. A player with no NFL card in any season (undrafted, never played,
+or played only where the cards do not reach) is filed by testing position, with `—` for team and games and his
+**draft year as the season**: he is under All seasons, and in that season's board where the Season menu has that year.
+Offensive linemen and long snappers without a card are not listed (there is no leaderboard for them). A prospect RAS
+lists only as `PK`, with no combine listing, may kick or punt and is on both boards. Missed NFL links are possible:
+on 2026-12-27, 140 prospects without an NFL id shared a name and debut window with a carded player (some are namesakes).
+For 54 of them that player already has testing rows (a possible second entry); the other 86 may be shown without their
+card. College's leaderboard lists only players with a college card, and keeps its qualifying minimum.
+
+The table is shared (`28b_leaderboard.js` in sports-core's page);
 `cardCells` in `dashboards/nfl_analysis_page/scripts/29a_cards_and_games.js` reads the card tables for it.
 
 Settings → **Football** picks **NFL** (the default) or **College**, on the public site too. It limits the
