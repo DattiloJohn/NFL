@@ -55,6 +55,24 @@ def cards() -> Iterator[duckdb.DuckDBPyConnection]:
         yield connection
 
 
+def page_testing_helpers() -> str:
+    """The page's testing positions and the function that picks a kind's."""
+    page = template()
+    start = page.index("const TESTED_POSITIONS")
+    constant = page[start : page.index("\n\n", start) + 1]
+    return constant + template_functions("testedPositions")
+
+
+def add_testing(connection: duckdb.DuckDBPyConnection, rows: str, stats: str = "('ras')") -> None:
+    """``gold.athletic_testing`` from ``(player_id, value, position, draft_year)`` rows."""
+    connection.execute(
+        "CREATE TABLE gold.athletic_testing AS SELECT player_id, upper(player_id) AS player_name, "
+        "draft_year, prospect_position, stat, value, 'higher' AS direction, 50 AS percentile "
+        f"FROM (VALUES {rows}) t(player_id, value, prospect_position, draft_year), "
+        f"(VALUES {stats}) s(stat)"
+    )
+
+
 def leader_rows(
     connection: duckdb.DuckDBPyConnection, tmp_path: Path, stat: str, **choice: Any
 ) -> list[tuple[str, int]]:
@@ -63,11 +81,14 @@ def leader_rows(
         "kind": "QB", "main": True, "season": 2024, "stats": [stat], "sort": stat,
         "qualified": True, "limit": 5, **choice,
     }  # fmt: skip
+    own = options.get("own", "")
     held = connection.execute("SELECT schema_name || '.' || table_name FROM duckdb_tables()")
     tables = [name for (name,) in held.fetchall()]
     # the page's own check for a main card is replaced: the small cards of these tests decide
-    script = f"""{position_kind_helpers()}{template_functions("cardCells", "rankedCellsSql")}
-const choice = {json.dumps(options)}, TESTING_TABLE = "gold.athletic_testing", TABLES = new Set({json.dumps(tables)});
+    script = f"""{position_kind_helpers(own)}{page_testing_helpers()}
+{template_functions("cardCells", "rankedCellsSql")}
+const choice = {json.dumps(options)}, TABLES = new Set({json.dumps(tables)});
+const TESTING_TABLE = choice.table ?? "gold.athletic_testing";
 const positionSource = () => undefined, showsEverySet = () => choice.every ?? true;
 const hasMainCard = () => choice.main, hasStatCards = () => !choice.main;
 console.log(JSON.stringify(rankedCellsSql({{ ...choice, cells: cardCells(choice) }})));"""
@@ -215,16 +236,71 @@ def test_side_by_side_teams_list_the_same_statistics_in_card_order(tmp_path: Pat
     assert [row["value"] for row in others] == [5.0, 30.0]
 
 
-def test_athletic_testing_is_ranked_beside_each_season(
+def test_athletic_testing_lists_every_tested_player_of_the_kind(
+    cards: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    add_stat_cards(cards)
+    cards.execute(
+        "INSERT INTO gold.player_season_card VALUES "
+        "(2023, 'moved', 'MOVED', 'KC', 'WR', 17, true, 'yards', 1, 1)"
+    )
+    add_testing(
+        cards,
+        "('a', 7.5, 'QB', 2020), ('b', 9.1, 'QB', 2020), ('backup', 9.9, 'QB', 2020), "
+        "('prospect_1', 8.0, 'QB', 2024), ('retired', 9.8, 'QB', 2019), "
+        "('moved', 9.95, 'QB', 2020), ('prospect_2', 9.99, 'WR', 2024)",
+    )
+    # testing has no qualifying minimum; a player without a card is in his draft year's season
+    season = [("backup", 1), ("b", 2), ("prospect_1", 3), ("a", 4)]
+    assert leader_rows(cards, tmp_path, "ras") == season
+    # over all seasons everyone tested at the position, but not one who has a card of another kind
+    every = leader_rows(cards, tmp_path, "ras", season=0)
+    assert [player for player, _ in every] == ["backup", "retired", "b", "prospect_1", "a"]
+    # a card in the long tables only (a defender's) is a card too
+    cards.execute("UPDATE gold.athletic_testing SET prospect_position = 'QB' WHERE player_id = 'a'")
+    cards.execute("DELETE FROM gold.player_season_card WHERE player_id = 'b'")
+    cards.execute("UPDATE gold.player_stat_card SET player_id = 'b' WHERE player_id = 'a'")
+    assert "b" not in dict(leader_rows(cards, tmp_path, "ras", season=0))
+
+
+@pytest.mark.parametrize(
+    ("source", "kind", "season", "expected"),
+    [
+        (None, "DB", 2024, ["CB", "S", "DB"]),
+        ("pff", "DB", 2024, ["DB"]),  # the corners and safeties have their own kinds
+        ("pff", "DB", 2000, ["CB", "S", "DB"]),  # before there were positions
+        ("pff", "DL", 0, []),
+        ("pff", "PED", 0, ["DE"]),
+        ("pff", "RB", 0, ["RB", "FB"]),
+    ],
+)
+def test_each_testing_position_goes_to_one_kind(
+    tmp_path: Path, source: str | None, kind: str, season: int, expected: list[str]
+) -> None:
+    script = f"""{position_kind_helpers()}{page_testing_helpers()}
+const positionSource = () => {json.dumps(source)} ?? undefined;
+console.log(JSON.stringify(testedPositions("{kind}", {season})));"""
+    assert run_script(script, tmp_path) == expected
+
+
+def test_college_athletic_testing_keeps_the_qualifying_minimum(
     cards: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
     cards.execute(
-        "CREATE TABLE gold.athletic_testing AS SELECT player_id, stat, value, 'higher' AS direction, "
-        "50 AS percentile FROM (VALUES ('a', 'ras', 7.5), ('b', 'ras', 9.1), ('backup', 'ras', 9.9), "
-        "('retired', 'ras', 9.8)) t(player_id, stat, value)"
+        "CREATE TABLE gold.college_player_season_card AS SELECT * FROM gold.player_season_card"
     )
-    assert leader_rows(cards, tmp_path, "ras") == [("b", 1), ("a", 2)]
-    assert leader_rows(cards, tmp_path, "ras", qualified=False)[0] == ("backup", 1)
+    cards.execute(
+        "CREATE TABLE gold.college_card_statistics AS SELECT * FROM gold.card_statistics"
+    )
+    cards.execute(
+        "CREATE TABLE gold.college_athletic_testing AS SELECT player_id, 'ras' AS stat, value, "
+        "'higher' AS direction, 50 AS percentile "
+        "FROM (VALUES ('a', 7.5), ('backup', 9.9)) t(player_id, value)"
+    )
+    script_choice = {"own": "college_", "table": "gold.college_athletic_testing"}
+    assert leader_rows(cards, tmp_path, "ras", **script_choice) == [("a", 1)]
+    everyone = leader_rows(cards, tmp_path, "ras", qualified=False, **script_choice)
+    assert everyone == [("backup", 1), ("a", 2)]
 
 
 def test_over_all_seasons_athletic_testing_has_one_row_a_player(
@@ -236,17 +312,14 @@ def test_over_all_seasons_athletic_testing_has_one_row_a_player(
         "(2025, 'a', 'A', 'BUF', 'QB', 2, false, 'yards', 20, 1), "
         "(2023, 'backup', 'BACKUP', 'KC', 'QB', 1, false, 'yards', 5, 1)"
     )
-    cards.execute(
-        "CREATE TABLE gold.athletic_testing AS SELECT player_id, stat, value, 'higher' AS direction, "
-        "50 AS percentile FROM (VALUES ('a', 7.5), ('b', 7.1), ('backup', 9.9)) t(player_id, value), "
-        "(VALUES ('ras'), ('combine_forty')) s(stat)"
+    add_testing(
+        cards,
+        "('a', 7.5, 'QB', 2020), ('b', 7.1, 'QB', 2020), ('backup', 9.9, 'QB', 2020)",
+        "('ras'), ('combine_forty')",
     )
-    # his last season is below the minimum: the one before it keeps him among the qualified
-    assert leader_rows(cards, tmp_path, "ras", season=0) == [("a", 1), ("b", 2)]
-    everyone = leader_rows(cards, tmp_path, "ras", season=0, qualified=False)
-    assert everyone == [("backup", 1), ("a", 2), ("b", 3)]
+    assert leader_rows(cards, tmp_path, "ras", season=0) == [("backup", 1), ("a", 2), ("b", 3)]
     # every testing column of his row is filled, and other statistics keep a row a season
     both = {"season": 0, "stats": ["ras", "combine_forty"], "sort": "ras"}
-    assert leader_rows(cards, tmp_path, "combine_forty", **both) == [("a", 1), ("b", 2)]
+    assert leader_rows(cards, tmp_path, "combine_forty", **both) == [("backup", 1), ("a", 2), ("b", 3)]
     assert leader_rows(cards, tmp_path, "yards", season=0).count(("a", 1)) == 1
     assert [player for player, _ in leader_rows(cards, tmp_path, "yards", season=0)].count("a") == 2

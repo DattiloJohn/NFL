@@ -148,6 +148,21 @@ def test_percentiles_are_within_the_position_and_times_are_reversed(
     assert college.fetchall() == [("11",), ("22",)]
 
 
+def test_the_nfl_table_keeps_prospects_without_an_nfl_id(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    build_testing_cards(connection)
+    rows = f"SELECT DISTINCT player_name, player_id, prospect_position FROM {NFL_CARD} "
+    other = connection.execute(rows + "WHERE player_name = 'Other Big'").fetchall()
+    number = connection.execute(
+        f"SELECT prospect_id FROM {SILVER} WHERE player_name = 'Other Big'"
+    ).fetchall()[0][0]
+    assert other == [("Other Big", f"prospect_{number}", "CB")]
+    assert len(connection.execute(rows).fetchall()) == 7  # every tested prospect, once
+    college = connection.execute(f"SELECT DISTINCT player_name FROM {COLLEGE_CARD} ORDER BY 1")
+    assert college.fetchall() == [("Al Fast",), ("Bo Free",)]
+
+
 def test_without_the_ras_file_the_combine_is_still_there(
     connection: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
