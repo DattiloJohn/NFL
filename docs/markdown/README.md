@@ -325,7 +325,10 @@ from 2014, but the cards start them in 2024, with ESPN's box scores. The three g
 `gold.player_season_card` holds one row per player, season and statistic, for QB, RB, WR and TE.
 `gold.team_season` holds one row per team and regular season; `gold.team_season_card` ranks its
 statistics (record, points, EPA and success rate, and PFF team stats) across the season's 32 teams
-with the same percentile rule and no qualification minimum. `gold.card_statistics` lists the rows of
+with the same percentile rule and no qualification minimum. PFF's two play-action rates, the
+offense's share of dropbacks with play action and the share the defense faced, are under Offense and
+Defense (both neutral: the highest is 100; empty for 2008-2011, when PFF charted no play action),
+and `gold.team_stat_card` leaves them out. `gold.card_statistics` lists the rows of
 every card with the `section` the page groups them under.
 
 **PFF statistics on the cards** read `bronze.pff_season_*` with `span = 'REG'` and are NULL when the
@@ -395,7 +398,7 @@ include playoff games, and each panel says which it is.
 `gold.player_stat_card` and `gold.team_stat_card` hold one row per player (team), season, statistic
 group and statistic, with value and percentile; `gold.stat_catalogue` holds each card kind's labels,
 sections, directions and formats. Nothing is listed statistic by statistic: a numeric column of a
-source is a statistic. They are built only when the weekly player statistics are loaded, and they add
+source is a statistic, but for the two team play-action rates the main card shows (`ON_MAIN_CARD`). They are built only when the weekly player statistics are loaded, and they add
 about 14 s to the gold build.
 
 | Group | Contents |

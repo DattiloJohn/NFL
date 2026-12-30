@@ -266,10 +266,19 @@ TEAM_CARD_STATS: Final[tuple[CardStat, ...]] = (
     _stat("Offense", "offense_pass_epa", "EPA per dropback", _TEAM, "dec3"),
     _stat("Offense", "offense_rush_epa", "EPA per rush", _TEAM, "dec3"),
     _stat("Offense", "dropback_rate", "Dropback %", _TEAM, "pct", "neutral"),
+    _stat("Offense", "pff_play_action_rate", "Play-action % (PFF)", _TEAM, "pct", "neutral"),
     _stat("Defense", "defense_epa_per_play", "EPA per play allowed", _TEAM, "dec3", "lower"),
     _stat("Defense", "defense_success_rate", "Success % allowed", _TEAM, "pct", "lower"),
     _stat("Defense", "defense_pass_epa", "EPA per dropback allowed", _TEAM, "dec3", "lower"),
     _stat("Defense", "defense_rush_epa", "EPA per rush allowed", _TEAM, "dec3", "lower"),
+    _stat(
+        "Defense",
+        "pff_play_action_rate_against",
+        "Play-action % faced (PFF)",
+        _TEAM,
+        "pct",
+        "neutral",
+    ),
     _stat("PFF offense", "pff_points_per_drive", "Points per drive", _TEAM, "dec2"),
     _stat("PFF offense", "pff_explosive_play_rate", "Explosive play %", _TEAM, "pct"),
     _stat("PFF offense", "pff_third_down_rate", "Third-down conversion %", _TEAM, "pct"),
@@ -318,6 +327,7 @@ PFF_TEAM_TABLES: Final[tuple[str, ...]] = (
     "pff_season_team_stats_defense_overall_success",
     "pff_season_team_stats_defense_passing",
     "pff_season_team_stats_defense_rushing",
+    "pff_season_team_stats_defense_opponent_tendencies",
 )
 
 
@@ -840,6 +850,11 @@ PFF_FRANCHISES: Final[str] = """
                 SELECT max(season) FROM bronze.pff_season_team_stats_offense_overall_success)"""
 
 
+def _charted_percent(column: str) -> SqlText:
+    """A PFF fraction as a percent; NULL in a season PFF wrote 0 for every team (not charted)."""
+    return f"CASE WHEN max({column}) OVER (PARTITION BY stats.season) > 0 THEN 100 * {column} END"
+
+
 def pff_team_ctes(
     prefix: str = "pff_season",
     keys: str = "stats.season",
@@ -859,7 +874,8 @@ def pff_team_ctes(
             JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_passing AS (
             SELECT {keys}, franchises.team, stats.passer_rating AS pff_passer_rating,
-                   100 * stats.pressure_rate_against AS pff_pressure_rate_against
+                   100 * stats.pressure_rate_against AS pff_pressure_rate_against,
+                   {_charted_percent("stats.play_action_rate")} AS pff_play_action_rate
             FROM bronze.{prefix}_team_stats_offense_passing AS stats
             JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         ), pff_defense AS (
@@ -879,6 +895,12 @@ def pff_team_ctes(
             SELECT {keys}, franchises.team, 100 * stats.stuff_rate AS pff_stuff_rate
             FROM bronze.{prefix}_team_stats_defense_rushing AS stats
             JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
+        ), pff_tendencies AS (
+            SELECT {keys}, franchises.team,
+                   {_charted_percent("stats.play_action_rate_against")}
+                       AS pff_play_action_rate_against
+            FROM bronze.{prefix}_team_stats_defense_opponent_tendencies AS stats
+            JOIN pff_franchises AS franchises USING (team_id) WHERE {where}
         )"""
 
 
@@ -888,7 +910,8 @@ PFF_TEAM_JOINS: Final[str] = """
         LEFT JOIN pff_passing USING (season, team)
         LEFT JOIN pff_defense USING (season, team)
         LEFT JOIN pff_pass_defense USING (season, team)
-        LEFT JOIN pff_run_defense USING (season, team)"""
+        LEFT JOIN pff_run_defense USING (season, team)
+        LEFT JOIN pff_tendencies USING (season, team)"""
 
 
 def team_season_select(pff: bool = False) -> SqlText:

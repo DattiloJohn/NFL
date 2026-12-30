@@ -206,6 +206,8 @@ NOT_STATISTICS: Final[frozenset[str]] = frozenset(
         "draft_season", "eligible_season", "player_game_count", "games_played",
     }
 )  # fmt: skip
+ON_MAIN_CARD: Final[frozenset[str]] = frozenset({"play_action_rate", "play_action_rate_against"})
+"""PFF team columns the main card shows in Offense and Defense, so the long tables leave them out."""
 _COVERAGE_TABLES: Final[frozenset[str]] = frozenset(
     {
         "defense_summary", "coverage_summary", "coverage_scheme", "slot_coverages",
@@ -329,7 +331,7 @@ def _columns(connection: duckdb.DuckDBPyConnection, table: str) -> list[str]:
         row[0]
         for row in described
         if _NUMERIC.match(row[1])
-        and row[0] not in NOT_STATISTICS
+        and row[0] not in NOT_STATISTICS | ON_MAIN_CARD
         and not row[0].endswith(("_rank", "_rank_of", "rank"))
     ]
 

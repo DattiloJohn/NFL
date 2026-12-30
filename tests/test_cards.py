@@ -125,11 +125,12 @@ def test_pff_team_stats_follow_the_franchise_through_a_move() -> None:
     columns = {
         "offense_overall_success": "points_per_drive, explosive_play_rate, "
         "third_down_conversion_rate, red_zone_conversion_rate, offensive_turnovers",
-        "offense_passing": "passer_rating, pressure_rate_against",
+        "offense_passing": "passer_rating, pressure_rate_against, play_action_rate",
         "defense_overall_success": "points_per_drive_allowed, explosive_play_rate_allowed, "
         "defensive_turnovers",
         "defense_passing": "passer_rating_allowed, pressure_rate",
         "defense_rushing": "stuff_rate",
+        "defense_opponent_tendencies": "play_action_rate_against",
     }
     for name in PFF_TEAM_TABLES:
         measures = columns[name.removeprefix("pff_season_team_stats_")].split(", ")
@@ -149,10 +150,17 @@ def test_pff_team_stats_follow_the_franchise_through_a_move() -> None:
         connection.execute(
             "INSERT INTO silver.team_game VALUES (?, 'LA', 'REG', 'W', 20, 10)", [season]
         )
+    connection.execute(  # PFF writes 0 for a season it did not chart
+        "UPDATE bronze.pff_season_team_stats_offense_passing SET play_action_rate = 0 "
+        "WHERE season = 2015"
+    )
     rows = connection.execute(team_season_select(pff=True)).fetchdf()
     assert sorted(rows.season) == [2015, 2020]
     assert rows.pff_points_per_drive.tolist() == [0.25, 0.25]
     assert rows.pff_explosive_play_rate.tolist() == [25.0, 25.0]  # a fraction becomes a percent
+    assert rows.pff_play_action_rate.isna().tolist() == [True, False]  # never 0
+    assert rows.pff_play_action_rate.iloc[1] == 25.0
+    assert rows.pff_play_action_rate_against.tolist() == [25.0, 25.0]
     unmatched = connection.execute(
         "SELECT count(*) FROM bronze.pff_season_team_stats_offense_overall_success AS stats "
         "WHERE NOT EXISTS (SELECT 1 FROM silver.teams AS teams "
