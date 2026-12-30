@@ -58,12 +58,6 @@ FROM gold.college_player_season
 WHERE season = (SELECT max(season) FROM gold.college_player_season)
 ORDER BY passing_yards DESC
 LIMIT 25;`,
-    suggested_charts: {
-      "gold.college_player_season": [
-        { label: "Passing yards against passing touchdowns", chart: "scatter", fields: { x: "passing_yards", y: "passing_tds" } },
-        { label: "Rushing yards against carries", chart: "scatter", fields: { x: "carries", y: "rushing_yards" } },
-      ],
-    },
     key_columns: ["season", "athlete_id", "player_id", "team_id", "school", "conference", "athlete_name"],
     join_columns: ["athleteid", "playerid", "teamid", "season"],
     ai_subject: "college football",
