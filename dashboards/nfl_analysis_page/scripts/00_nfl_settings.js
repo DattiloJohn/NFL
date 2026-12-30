@@ -26,25 +26,6 @@ FROM silver.games
 WHERE played AND NOT is_playoffs
 GROUP BY season
 ORDER BY season;`,
-  suggested_charts: {
-    "silver.games": [
-      { label: "Points per game by season (mean, 95% interval)", chart: "line", fields: { x: "season", y: "total_points", agg: "mean" } },
-      { label: "Home margin, with a normal curve", chart: "histogram", fields: { x: "home_margin", bins: 40 }, opts: { overlay: "normal" } },
-      { label: "Total points by season, as violins", chart: "violin", fields: { y: "total_points", x: "season", shape: "violin" } },
-    ],
-    "silver.team_game": [
-      { label: "Points scored by season (mean, 95% interval)", chart: "line", fields: { x: "season", y: "points_for", agg: "mean" } },
-      { label: "Points scored: a negative binomial over the counts", chart: "histogram", fields: { x: "points_for", bins: 40 }, opts: { overlay: "nbinom" } },
-      { label: "Passing yards by season (mean, 95% interval)", chart: "line", fields: { x: "season", y: "passing_yards", agg: "mean" } },
-    ],
-    "gold.player_season": [
-      { label: "PPR points, one panel per position", chart: "histogram", fields: { x: "ppr_points", bins: 40 }, opts: { facet: "role" } },
-      { label: "Target share against PPR per game", chart: "scatter", fields: { x: "target_share", y: "ppr_per_game" } },
-    ],
-    "gold.team_season": [
-      { label: "Offensive EPA per play against defensive EPA per play", chart: "scatter", fields: { x: "offense_epa_per_play", y: "defense_epa_per_play" } },
-    ],
-  },
   // each date is that season's first game in silver.games
   season_notes: [
     { season: 2002, date: "2002-09-05", label: "2002 · 32 teams in eight divisions" },
