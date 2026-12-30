@@ -327,6 +327,8 @@ TABLE_COLUMNS: Final[Mapping[str, Mapping[str, str]]] = {
         "pff_passer_rating_allowed": "Passer rating the defense allowed (PFF).",
         "pff_pressure_rate": "Percent of opponents' dropbacks the defense pressured (PFF).",
         "pff_stuff_rate": "Percent of opponents' runs stopped for no gain or a loss (PFF).",
+        "pff_play_action_rate": "Percent of the offense's dropbacks that used play action (PFF; empty for 2008-2011, not charted).",
+        "pff_play_action_rate_against": "Percent of opponents' dropbacks that used play action against the defense (PFF; empty for 2008-2011, not charted).",
     },
     "gold.team_season_card": {
         "season": "Season, named by the year it starts in.",

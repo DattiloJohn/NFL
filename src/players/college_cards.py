@@ -452,7 +452,8 @@ NOT_HELD: Final[Mapping[str, str]] = {
         (
             "pff_points_per_drive", "pff_explosive_play_rate", "pff_third_down_rate",
             "pff_red_zone_rate", "pff_pressure_rate_against", "pff_points_per_drive_allowed",
-            "pff_explosive_play_rate_allowed", "pff_pressure_rate",
+            "pff_explosive_play_rate_allowed", "pff_pressure_rate", "pff_play_action_rate",
+            "pff_play_action_rate_against",
         ),
         _NO_TEAM_REPORT,
     ),
