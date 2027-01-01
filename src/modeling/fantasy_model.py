@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 from src.core.config import get_logger, get_settings
 from src.fantasy.scoring import stat_line_points
@@ -73,6 +73,13 @@ NEIGHBOURS: Final[int] = 100
 """Past projections behind each range."""
 PRIOR_WEIGHT: Final[float] = 3.0
 """Weight of the position's mean in the ``average`` baseline, against 5, 4 and 3 for his seasons."""
+INPUT_LIMIT: Final[float] = 10.0
+"""Ridge reads no input as further than this many standard deviations from the mean.
+
+Almost no tight end has passed, so a former quarterback's passes are hundreds away and a straight
+line through them has no bound (Taysom Hill 2024: 512 points). Set from the inputs, not from scores:
+those most players have stay within about 10 (Lamar Jackson's rushing yards).
+"""
 POSITION_STATS: Final[dict[str, tuple[str, ...]]] = {
     "QB": tuple(stat for stat in STATS if not stat.startswith("rec")),
     **{p: tuple(s for s in STATS if not s.startswith("passing")) for p in ("RB", "WR", "TE")},
@@ -144,6 +151,7 @@ def _fit_predict(
             # keep_empty_features: PFF and snap shares have no values at all in the first seasons
             SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
             StandardScaler(),
+            FunctionTransformer(np.clip, kw_args={"a_min": -INPUT_LIMIT, "a_max": INPUT_LIMIT}),
             RidgeCV(alphas=np.logspace(1, 4, 10), alpha_per_target=True),
         )
         ridge.fit(x, y, ridgecv__sample_weight=weight)
@@ -357,7 +365,7 @@ def add_groups(
 ADOPTED_MODEL: Final[Candidate] = Candidate(
     name="blend per_game recent", kind="blend", target="per_game", half_life=8.0, groups=("team",)
 )
-"""What ``--choose`` picked on 2010-2019 (run 2027-01-01), by 0.17 points over equal weights."""
+"""What ``--choose`` picked on 2010-2019 (run 2027-01-01), by 0.19 points over equal weights."""
 
 
 def add_ranges(projections: pd.DataFrame, backtest: pd.DataFrame) -> pd.DataFrame:

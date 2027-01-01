@@ -2,11 +2,15 @@
 
 ESPN's public default-league projections (full PPR) and the retired FantasyFootball project's, in
 ``meta.fantasy_benchmarks``: season totals, one row per source, season, snapshot date and player.
+The systems of :mod:`src.fantasy.outside` are loaded with them; those that only rank players have a
+``rank`` and no ``points``.
 ESPN's responses are kept as received in ``data/raw/espn``.
 
 ESPN's figure for a season in progress counts only the games left, so save a season's projections
 **before its first game**. Seasons already over look like preseason figures (Aaron Rodgers 2023: 270
-points, one game played), but ESPN does not date them. Its 2023 list is mostly missing.
+points, one game played), but ESPN does not date them. They did
+change a little after the first game, and 2023 is mostly missing, so a season whose draft guide is
+saved comes from that alone (:mod:`src.fantasy.outside`).
 
     python -m src.fantasy.espn --fetch 2027      # download ESPN's projections and load everything
     python -m src.fantasy.espn                   # load the files already held
@@ -29,6 +33,7 @@ import requests
 
 from src.core.config import get_logger, get_settings
 from src.core.http_client import JsonGetter, RetryPolicy, with_retries
+from src.fantasy import outside
 from src.fantasy.scoring import stat_line_points
 from src.warehouse.database import connect
 
@@ -161,24 +166,31 @@ def read_archive(directory: Path) -> pd.DataFrame:
     return pd.concat([snapshots, backtest])
 
 
+def prefer_guides(feed: pd.DataFrame, others: pd.DataFrame) -> pd.DataFrame:
+    """ESPN's feed without the seasons whose draft guide is among ``others``."""
+    guides = others.loc[others["source"] == "espn", "season"]
+    return feed[~feed["season"].isin(guides)] if len(feed) else feed
+
+
 def load(connection: duckdb.DuckDBPyConnection, raw: Path) -> int:
     """Rebuild ``meta.fantasy_benchmarks`` from the saved files; return its rows."""
     ids = connection.execute(
         "SELECT espn_id, player_id FROM silver.players WHERE espn_id IS NOT NULL"
     ).df()
-    tables = [read_espn(raw / "espn", ids)]
+    others = outside.read_all(raw, connection)
+    tables = [prefer_guides(read_espn(raw / "espn", ids), others), others]
     if (raw / ARCHIVE).is_dir():
         tables.append(read_archive(raw / ARCHIVE))
-    rows = pd.concat(tables)
+    rows = pd.concat([table for table in tables if len(table)]).reindex(columns=outside.COLUMNS)
     key = ["source", "season", "snapshot_date", "player_id"]
     rows["snapshot_date"] = pd.to_datetime(rows["snapshot_date"])
     if rows.duplicated(key).any():
         raise ValueError("a player appears twice in one snapshot")
-    connection.register("_benchmarks", rows[[*key, "points"]])
+    connection.register("_benchmarks", rows)
     connection.execute("""
         CREATE OR REPLACE TABLE meta.fantasy_benchmarks AS
         SELECT source, CAST(season AS INTEGER) AS season,
-               CAST(snapshot_date AS DATE) AS snapshot_date, player_id, points
+               CAST(snapshot_date AS DATE) AS snapshot_date, player_id, points, rank
         FROM _benchmarks ORDER BY ALL""")
     connection.unregister("_benchmarks")
     return len(rows)
