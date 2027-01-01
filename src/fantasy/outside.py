@@ -11,9 +11,13 @@ loads them into ``meta.fantasy_benchmarks`` with ESPN's.
 * ``espn`` where its draft guide is saved as ``data/raw/espn_guide/<season>.pdf``: Mike Clay's
   projections as they stood before the first game. ESPN's feed holds the same, but changed them
   after it, and lacks most of 2023's.
+* ``sleeper_adp`` and ``yahoo_adp``: average draft position in those sites' own leagues, PPR and mostly
+  half PPR. Orders. Sleeper's file also has projected points, which were changed during the season:
+  never read them.
 * ``pff``: PFF's preseason PPR points, from ``bronze.pff_fantasy_season_projections``. Paid data.
 
-Every source dates its figures. A season whose figures are dated after its first game is not loaded.
+A season whose figures are dated after its first game is not loaded. Sleeper and Yahoo give no date
+(it is empty): players hurt in week 1 keep their early pick there, and its surprises have none.
 
     python -m src.fantasy.outside --fetch 2027      # download; then python -m src.fantasy.espn
 """
@@ -72,6 +76,21 @@ ECR_PAGES: Final[tuple[str, ...]] = ("ppr-cheatsheets", "/nfl/rankings/ppr-cheat
 ECR_URL: Final[str] = "https://github.com/dynastyprocess/data/raw/master/files/"
 ECR_FILES: Final[tuple[str, ...]] = ("db_fpecr.parquet", "db_playerids.csv")
 ECR_DIRECTORY: Final[str] = "dynastyprocess"
+SLEEPER: Final[str] = "sleeper_adp"
+SLEEPER_DIRECTORY: Final[str] = "sleeper"
+SLEEPER_URL: Final[str] = (
+    "https://api.sleeper.com/projections/nfl/{season}?season_type=regular"
+    "&position[]=QB&position[]=RB&position[]=TE&position[]=WR"
+)
+SLEEPER_FIRST_SEASON: Final[int] = 2021
+"""2020's lacks early picks such as Christian McCaffrey."""
+SLEEPER_UNDRAFTED: Final[float] = 999.0
+YAHOO: Final[str] = "yahoo_adp"
+YAHOO_URL: Final[str] = "https://pub-api-ro.fantasysports.yahoo.com/fantasy/v2/"
+YAHOO_PAGE: Final[int] = 25
+YAHOO_MIN_DRAFTED: Final[float] = 0.5
+"""Before 2022 Yahoo only has the average over all drafts, some held after week 1. For players taken
+in half of them it is within 5 picks of the preseason one, usually 1 (2022-2024 and 2026)."""
 GUIDE_DIRECTORY: Final[str] = "espn_guide"
 GUIDE_TEAM_PAGES: Final[slice] = slice(1, 33)
 """A page per team, which lists more players than the guide's tables by position."""
@@ -115,12 +134,38 @@ def fetch_fftoday(season: int, directory: Path) -> None:
             time.sleep(PAUSE_SECONDS)
 
 
+def fetch_yahoo(season: int, directory: Path) -> None:
+    """Save the players with a draft position, by the preseason one where Yahoo has it."""
+    directory.mkdir(parents=True, exist_ok=True)
+    games = json.loads(_download(f"{YAHOO_URL}games;game_codes=nfl;seasons={season}?format=json_f"))
+    league = (
+        f"{YAHOO_URL}league/{games['fantasy_content']['games'][0]['game']['game_key']}.l.public"
+    )
+    players: list[dict[str, object]] = []
+    for pick in ("preseason_average_pick", "average_pick"):
+        more = not players
+        while more:
+            page = f"start={len(players)};count={YAHOO_PAGE};sort={pick}"
+            body = _download(f"{league}/players;position=ALL;{page}/draft_analysis?format=json_f")
+            listed = [
+                row["player"] for row in json.loads(body)["fantasy_content"]["league"]["players"]
+            ]
+            drafted = [player for player in listed if player["draft_analysis"][pick] != "-"]
+            players += drafted
+            more = len(drafted) == YAHOO_PAGE
+            time.sleep(PAUSE_SECONDS)
+    (directory / f"{season}.json").write_text(json.dumps(players))
+
+
 def fetch(seasons: Sequence[int], raw: Path) -> None:
-    """Download all three sources; the rankings file holds every season at once."""
-    for directory in (ADP, ECR_DIRECTORY):
+    """Download every free source; the rankings file holds every season at once."""
+    for directory in (ADP, ECR_DIRECTORY, SLEEPER_DIRECTORY):
         (raw / directory).mkdir(parents=True, exist_ok=True)
     for season in seasons:
         fetch_fftoday(season, raw / FFTODAY)
+        fetch_yahoo(season, raw / YAHOO)
+        body = _download(SLEEPER_URL.format(season=season))
+        (raw / SLEEPER_DIRECTORY / f"{season}.json").write_bytes(body)
         body = _download(ADP_URL, {"teams": 12, "year": season, "position": "all"})
         (raw / ADP / f"{season}.json").write_bytes(body)
     for name in ECR_FILES:
@@ -224,6 +269,54 @@ def read_guides(directory: Path) -> pd.DataFrame:
     return pd.concat(tables, ignore_index=True).assign(source="espn", rank=float("nan"))
 
 
+def read_sleeper(directory: Path, connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Sleeper's PPR draft positions, by its own player id."""
+    rows = [
+        {
+            "season": int(path.stem),
+            "sleeper_id": row["player_id"],
+            "player_name": f"{row['player']['first_name']} {row['player']['last_name']}",
+            "position": row["player"]["position"],
+            "rank": row["stats"].get("adp_ppr", SLEEPER_UNDRAFTED),
+        }
+        for path in sorted(directory.glob("*.json"))
+        for row in json.loads(path.read_text())
+    ]
+    table = pd.DataFrame(rows)
+    table = table[(table["rank"] < SLEEPER_UNDRAFTED) & (table["season"] >= SLEEPER_FIRST_SEASON)]
+    ids = connection.execute(
+        """SELECT CAST(sleeper_id AS VARCHAR) AS sleeper_id, player_id
+           FROM silver.players WHERE sleeper_id IS NOT NULL"""
+    ).df()
+    table = table.assign(
+        source=SLEEPER, points=float("nan"), snapshot_date=pd.Series(pd.NaT, index=table.index)
+    )
+    return table.merge(ids, on="sleeper_id", how="left", validate="many_to_one")
+
+
+def read_yahoo(directory: Path) -> pd.DataFrame:
+    """Yahoo's preseason draft positions; before 2022, those of :data:`YAHOO_MIN_DRAFTED`."""
+    rows = [
+        {
+            "season": int(path.stem),
+            "player_name": player["name"]["full"],
+            "position": player["primary_position"],
+            **player["draft_analysis"],
+        }
+        for path in sorted(directory.glob("*.json"))
+        for player in json.loads(path.read_text())
+    ]
+    table = pd.DataFrame(rows)
+    picks = ["preseason_average_pick", "average_pick", "percent_drafted"]
+    preseason, overall, drafted = (pd.to_numeric(table[c], errors="coerce") for c in picks)
+    undated = preseason.groupby(table["season"]).transform("count") == 0
+    table["rank"] = preseason.where(~undated, overall.where(drafted >= YAHOO_MIN_DRAFTED))
+    table = table[table["rank"].notna() & table["position"].isin(FFTODAY_POSITIONS)]
+    return table.assign(
+        source=YAHOO, points=float("nan"), snapshot_date=pd.Series(pd.NaT, index=table.index)
+    )
+
+
 def read_pff(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """PFF's projections of skill players, by PFF's own id; its 0 is for players it does not project."""
     if not table_exists(connection, *PFF_TABLE.split(".")):
@@ -269,9 +362,12 @@ def read_aliases(directory: Path) -> pd.DataFrame:
 
 
 def before_kickoff(table: pd.DataFrame, kickoffs: pd.DataFrame) -> pd.DataFrame:
-    """Without the seasons dated after their first game, or whose first game is unknown."""
+    """Without the seasons dated after their first game, or whose first game is unknown.
+
+    Rows with no date stay: only sources checked to be from before the season have none.
+    """
     kickoff = table["season"].map(kickoffs.set_index("season")["kickoff"])
-    fits = table["snapshot_date"] <= kickoff
+    fits = table["snapshot_date"].isna() | (table["snapshot_date"] <= kickoff)
     for (source, season), rows in table[~fits].groupby(["source", "season"]):
         dated = rows["snapshot_date"].max().date()
         logger.warning("%s %s left out: dated %s, not before its season", source, season, dated)
@@ -303,6 +399,10 @@ def read_all(raw: Path, connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         tables.append(match_names(read_guides(raw / GUIDE_DIRECTORY), rosters))
     if (raw / ADP).is_dir():
         tables.append(match_names(read_adp(raw / ADP), rosters))
+    if (raw / SLEEPER_DIRECTORY).is_dir():
+        tables.append(read_sleeper(raw / SLEEPER_DIRECTORY, connection))
+    if (raw / YAHOO).is_dir():
+        tables.append(match_names(read_yahoo(raw / YAHOO), rosters))
     if len(pff := read_pff(connection)):
         tables.append(pff)
     if not tables:

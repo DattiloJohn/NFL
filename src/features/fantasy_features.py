@@ -37,6 +37,8 @@ STALE_CHARTS: Final[int] = 2004
 LAGS: Final[tuple[int, ...]] = (1, 2, 3)
 UNDRAFTED_PICK: Final[int] = 300
 """An undrafted player's pick: later than any real one."""
+PICK_SCALE: Final[float] = 50.0
+"""A rookie's draft value is ``exp(-pick / 50)``: 0.98 for the first pick, 0.14 for the hundredth."""
 
 STATS: Final[tuple[str, ...]] = (
     "passing_yards", "passing_tds", "passing_interceptions",
@@ -82,6 +84,11 @@ GROUPS: Final[dict[str, dict[str, str]]] = {
         "team_carries_1": "Runs per game his team made last season",
         "quarterback_points": "Three-year average of the first quarterback on the chart, the best if several are first",
         "competition_points": "Three-year averages of his teammates at the position, added up",
+    },
+    "role": {
+        "team_place": "Place among his team's players of the position by three-year average",
+        "best_teammate": "Three-year average of the best other player at his position on the team, 0 if none",
+        "rookie_rival_value": "Draft value of the team's other rookies at his position, added up",
     },
     "pff": {
         "pff_offense_1": "PFF offense grade last season",
@@ -343,6 +350,7 @@ def add_last_season(frame: pd.DataFrame, tables: FantasyTables) -> pd.DataFrame:
         frame = frame.merge(last, on=["season", key], how="left", validate="many_to_one")
     side = frame.groupby(["season", "team", "position"])["average_points"]
     frame["competition_points"] = side.transform("sum") - frame["average_points"].fillna(0.0)
+    frame = add_role(frame)
     starters = frame[frame["position"] == "QB"].sort_values(
         ["chart_order", "average_points", "player_id"], ascending=[True, False, True]
     )
@@ -352,6 +360,21 @@ def add_last_season(frame: pd.DataFrame, tables: FantasyTables) -> pd.DataFrame:
         starters.rename(columns={"average_points": "quarterback_points"}),
         on=["season", "team"], how="left",
     )  # fmt: skip
+
+
+def add_role(frame: pd.DataFrame) -> pd.DataFrame:
+    """Where a player stands among his team's players of the position, and the rookies drafted there."""
+    keys = [frame[column] for column in ("season", "team", "position")]
+    average = frame["average_points"].round(8)  # equal averages tie whatever order DuckDB added in
+    place = average.groupby(keys).rank(ascending=False, method="first")
+    best, second = (average.where(place == n).groupby(keys).transform("max") for n in (1, 2))
+    pick = frame["draft_pick"].astype(float).fillna(UNDRAFTED_PICK)
+    value = np.exp(-pick / PICK_SCALE) * frame["is_rookie"]
+    return frame.assign(
+        team_place=average.groupby(keys).rank(ascending=False, method="min"),
+        best_teammate=best.where(place > 1, second).fillna(0.0),
+        rookie_rival_value=value.groupby(keys).transform("sum") - value,
+    )
 
 
 def add_outcome(frame: pd.DataFrame, seasons: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame:

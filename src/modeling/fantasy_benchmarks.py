@@ -25,6 +25,7 @@ POINT_SOURCES: Final[dict[str, str]] = {
 }  # fmt: skip
 RANK_SOURCES: Final[dict[str, str]] = {
     "FantasyPros experts": "fantasypros_ecr", "draft position (ADP)": "ffc_adp",
+    "Sleeper draft position": "sleeper_adp", "Yahoo draft position": "yahoo_adp",
 }  # fmt: skip
 AMOUNTS: Final[list[str]] = ["ppr_points", *STATS]
 KEY: Final[list[str]] = ["season", "player_id"]

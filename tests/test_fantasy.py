@@ -113,6 +113,22 @@ def test_rookies_get_college_and_no_invented_rates(frame: pd.DataFrame) -> None:
     assert np.isnan(row(frame, "RB11", 2004)["college_rushing"])  # college season not over
 
 
+def test_role_compares_a_player_with_his_teammates_at_the_position() -> None:
+    frame = pd.DataFrame(
+        [
+            ("AAA", "RB", 12.0, 5.0, 0.0), ("AAA", "RB", 9.0, np.nan, 0.0),
+            ("AAA", "RB", 0.0, 50.0, 1.0), ("AAA", "WR", 20.0, 1.0, 0.0),
+            ("AAA", "WR", 20.0 - 1e-14, 2.0, 0.0), ("BBB", "RB", 7.0, 1.0, 0.0),
+        ],
+        columns=["team", "position", "average_points", "draft_pick", "is_rookie"],
+    ).assign(season=2020)  # fmt: skip
+    role = features.add_role(frame)
+    assert role["team_place"].tolist() == [1, 2, 3, 1, 1, 1]
+    assert role["best_teammate"].tolist() == [9, 12, 12, 20, 20, 0]
+    rookie = np.exp(-1.0)
+    assert role["rookie_rival_value"].tolist() == pytest.approx([rookie, rookie, 0, 0, 0, 0])
+
+
 def test_targets_a_season_did_not_record_stay_null() -> None:
     held = tables()
     held.seasons.loc[held.seasons["season"] == 2003, "targets"] = np.nan

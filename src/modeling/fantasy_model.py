@@ -363,9 +363,10 @@ def add_groups(
 
 
 ADOPTED_MODEL: Final[Candidate] = Candidate(
-    name="blend per_game recent", kind="blend", target="per_game", half_life=8.0, groups=("team",)
-)
-"""What ``--choose`` picked on 2010-2019 (run 2027-01-01), by 0.19 points over equal weights."""
+    name="blend per_game recent", kind="blend", target="per_game", half_life=8.0,
+    groups=("team", "role"),
+)  # fmt: skip
+"""What ``--choose`` picked on 2010-2019 (run 2027-01-01)."""
 
 
 def add_ranges(projections: pd.DataFrame, backtest: pd.DataFrame) -> pd.DataFrame:
