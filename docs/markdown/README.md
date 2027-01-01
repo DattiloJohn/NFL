@@ -14,7 +14,7 @@ Python 3.12 (`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`), 
 ```bash
 python3 -m src.nflverse.fetch                              # download changed release files
 python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_* and bronze.cfb_*
-python3 -m src.pff.load_bronze --source ~/FantasyFootball/PFF   # optional, PFF's CSV exports
+python3 -m src.pff.load_bronze                             # optional, PFF's CSV exports in data/raw/pff
 python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
 python3 -m src.ras.load_bronze                             # optional, the saved RAS file (§5)
 python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)

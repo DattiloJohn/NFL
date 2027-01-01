@@ -1,4 +1,4 @@
-"""PPR fantasy scoring, the same rules as the FantasyFootball project's ``ppr_v2``.
+"""PPR fantasy scoring, the same rules as the retired FantasyFootball project's ``ppr_v2``.
 
 Changing a value changes history: bump :attr:`ScoringRules.version` with it.
 """

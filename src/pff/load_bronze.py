@@ -4,7 +4,7 @@ PFF Premium Stats is subscription data: the files stay local and are never put i
 One file per season and export, season in the name (``passing_grades_2010.csv``). ``--source``
 copies the files from a folder of exports into ``data/raw/pff``; without it the copies are loaded.
 
-    python -m src.pff.load_bronze --source ~/FantasyFootball/PFF
+    python -m src.pff.load_bronze --source ~/Downloads/PFF
     python -m src.pff.load_bronze
 """
 
