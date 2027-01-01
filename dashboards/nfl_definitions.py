@@ -436,7 +436,7 @@ COMMON_COLUMNS: Final[Mapping[str, str]] = {
     "practice_status": "Practice participation on the injury report.",
     "injury": "Primary injury listed.",
     "snapshot_at": "When the depth chart was taken (dated snapshots, from 2025).",
-    "slot": "Position slot on the depth chart.",
+    "slot": "Position slot on the depth chart; the player's position where the source left it blank, empty on special teams.",
     "depth_rank": "Order within the slot (1 is the starter).",
     "formation": "Offense, defense or special-teams formation group.",
     "sleeper_id": "Sleeper player id.",
