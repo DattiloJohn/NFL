@@ -45,6 +45,12 @@ def test_espn_keeps_the_season_projection_scored_by_our_rules() -> None:
     assert parsed["espn_id"].tolist() == ["7"]
 
 
+def test_a_saved_guide_replaces_the_feed_of_its_season_only() -> None:
+    feed = pd.DataFrame({"source": "espn", "season": [2020, 2021], "points": [1.0, 2.0]})
+    others = pd.DataFrame({"source": ["espn", "fftoday"], "season": [2021, 2020]})
+    assert espn.prefer_guides(feed, others)["season"].tolist() == [2020]
+
+
 def test_old_model_backtest_is_neutral_lines_and_regular_season(tmp_path: Path) -> None:
     pd.DataFrame({"source": ["mine"], "season": [2026], "projection": [1.0]}).to_parquet(
         tmp_path / "projection_snapshots.parquet"

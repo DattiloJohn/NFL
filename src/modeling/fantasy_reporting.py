@@ -1,4 +1,4 @@
-"""Tables and charts of the two fantasy notebooks."""
+"""Tables and charts of the fantasy notebooks."""
 
 from __future__ import annotations
 
@@ -90,3 +90,22 @@ def coverage(backtest: pd.DataFrame) -> pd.Series[float]:
     rows = backtest[backtest["draftable"] & backtest["low"].notna()]
     inside = rows["actual_ppr_points"].between(rows["low"], rows["high"])
     return inside.astype(float).groupby(rows["position"]).mean()
+
+
+def plot_differences(table: pd.DataFrame) -> Figure:
+    """The model's average miss minus each other system's, with its 95% range.
+
+    ``table`` is ``fantasy_model.head_to_head``'s; left of zero the model is better.
+    """
+    rows = table.loc[pd.IndexSlice[:, "ALL"], :].droplevel("position")
+    rows = rows.sort_values("difference", ascending=False)
+    figure, axes = plt.subplots(figsize=(8, 0.4 * len(rows) + 1.3))
+    axes.axvline(0, color="#9a9893", linewidth=1)
+    axes.hlines(rows.index, rows["low"], rows["high"], color=COLORS["QB"], linewidth=2)
+    axes.scatter(rows["difference"], rows.index, color=COLORS["QB"], s=40, zorder=3)
+    axes.set_xlabel("My model's average miss minus the other's, PPR points (left: mine is better)")
+    axes.set_title("Draftable players both project, with 95% range", loc="left")
+    axes.spines[["top", "right"]].set_visible(False)
+    figure.tight_layout()
+    plt.close(figure)
+    return figure

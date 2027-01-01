@@ -16,6 +16,8 @@ python3 -m src.nflverse.fetch                              # download changed re
 python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_* and bronze.cfb_*
 python3 -m src.pff.load_bronze                             # optional, PFF's CSV exports in data/raw/pff
 python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
+python3 -m src.pff.fantasy_projections                     # optional, PFF's saved weekly projections (§14)
+python3 -m src.pff.season_projections                      # optional, PFF's saved preseason projections (§14)
 python3 -m src.ras.load_bronze                             # optional, the saved RAS file (§5)
 python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)
 python3 -m dashboards.build_stat_stability_dashboard       # optional, the Stat stability tab (a few minutes)
@@ -86,15 +88,15 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 |---|---|
 | `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names. The general parts come from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23); after a change there, `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core` |
 | `src/nflverse/` | Downloads and bronze load, the college box scores included |
-| `src/pff/` | PFF: API client, API download and load, CSV load |
+| `src/pff/` | PFF: API client, API download and load, CSV load, load of the saved fantasy projections |
 | `src/ras/` | Load of the Relative Athletic Score file |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards; `athletic_testing.py`: RAS and NFL Combine results of NFL and college players |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game; `college_stability.py`: the same study for college |
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model; `fantasy_features.py`: one row per player-season (§14) |
-| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`), and a test compares its models, settings and seed with `agreed_models.json` (`--accept` updates it after a change made on purpose); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py`; `fantasy_model.py`, `fantasy_reporting.py`: season-long fantasy projections (§14) |
-| `src/fantasy/` | `espn.py`: outside fantasy projections to compare with; `scoring.py`: points of a projected stat line (§14) |
-| `src/notebooks/` | `NFLModel.ipynb`: the home-win model; `FantasyModel.ipynb`, `FantasyRankings.ipynb`: fantasy (§14) |
+| `src/modeling/` | `win_model.py`: candidates, walk-forward, predictions; `trials.py`: model families and how one is fit; `wide_search.py`: the search behind the adopted model; `input_test.py`: the screen for new inputs; `rating_models.py`, `input_models.py`, `model_test.py`: models of a different kind and their test, not adopted; `model_search.py`: the notebook's family comparison; `searches.py`: lets `python -m sports_core.run_models NFL` run that comparison (not `wide_search`), and a test compares its models, settings and seed with `agreed_models.json` (`--accept` updates it after a change made on purpose); `backtest.py`: moneyline; `calibration_metrics.py`, `reporting.py`; `fantasy_model.py`, `fantasy_benchmarks.py`, `fantasy_reporting.py`: season-long fantasy projections and their comparison with other systems (§14) |
+| `src/fantasy/` | `espn.py`, `outside.py`: outside fantasy projections and rankings to compare with; `scoring.py`: points of a projected stat line (§14) |
+| `src/notebooks/` | `NFLModel.ipynb`: the home-win model; `FantasyModel.ipynb`, `FantasyRankings.ipynb`, `FantasyBenchmarks.ipynb`: fantasy (§14) |
 | `dashboards/` | Snapshot builder, column definitions, local server, and `nfl_analysis_page/`: what only this page has (its settings with the team colors and rule changes, the player cards, the Games tab and their styles, and the line that hides "Ask AI" on the public site). The rest of the page is the one every dashboard shares, in `~/sports-core` (`sports_core.dashboard_page`, since 2026-12-24); after a change there, raise its version, install it and run this project's tests. The 7:00 AM job then puts it online |
 | `config/` | LaunchAgents: the daily update and the weekly stability refresh |
 | `tests/` | Synthetic fixtures, no network |
@@ -136,6 +138,8 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | `bronze.pff_week_*` | season, week, player | PFF's league reports (grades, splits by depth, pressure, scheme), 9 of its team-page reports (`position_*`) and 7 team categories (`team_stats_*`) |
 | `bronze.pff_season_*` | season, `span`, player | Season totals: `span` is `REG`, or `REGPO` with the playoffs. All 19 `position_*` reports, which carry WAR and over-expected rates |
 | `bronze.pff_college_*` | season, player | The league reports of `pff_season_*` for college football (`league=ncaa`), one total a season with the bowls. Requests name weeks 0-20, because a request without weeks adds all-star games (the Senior Bowl) to the totals. PFF's player id is the same in college and the NFL |
+| `bronze.pff_fantasy_projections` | season, week, scoring, `last_updated_at`, player | PFF's weekly fantasy projections, saved by hand from its website, not the API (§14) |
+| `bronze.pff_fantasy_season_projections` | season, `snapshot_date`, player | PFF's preseason full-season PPR projections, saved by hand (§14) |
 | `bronze.pff_games`, `pff_teams`, `pff_rosters` | game; season and franchise; season, team, player, alignment | PFF's ids, teams and depth charts |
 
 A few tables are finer or coarser than a player: `rushing_direction_stats` (player, direction),
@@ -937,11 +941,13 @@ not read that bucket setting, and the delete still happens.
 ## 14. Fantasy projections
 
 Season totals in full PPR (`ppr_v2`, `src/players/scoring.py`) for quarterbacks, backs, receivers and tight ends, made
-**before week 1**. There are no weekly projections. `FantasyRankings.ipynb` shows the newest saved run and
-`FantasyModel.ipynb` how good the model is.
+**before week 1**. The model makes no weekly projections. `FantasyRankings.ipynb` shows the newest saved run and
+`FantasyModel.ipynb` how good the model is. `FantasyBenchmarks.ipynb` compares it with every other system.
 
 ```bash
 python3 -m src.fantasy.espn --fetch 2027                  # save ESPN's projections: before week 1 only
+python3 -m src.fantasy.outside --fetch 2027               # FFToday, expert ranks and ADP: in the last days before week 1
+python3 -m src.fantasy.espn                               # load what is saved into meta.fantasy_benchmarks
 python3 -m src.modeling.fantasy_model --project 2027      # project and save; needs the schedule and depth charts
 python3 -m src.modeling.fantasy_model --project 2026 --as-of 2026-08-18   # with the charts up to that day (2025 on)
 python3 -m src.modeling.fantasy_model --choose            # candidates and input groups on 2010-2019, about 1 minute
@@ -973,6 +979,9 @@ player and season:
 
 **Model: `blend per_game recent` with team context.** Ridge and LightGBM, averaged, fit per position on every season from
 2000, one 8 years older counting half.
+Ridge reads no input as further than 10 standard deviations from the mean (`INPUT_LIMIT`), which stops a statistic almost
+nobody at the position has from running away: Taysom Hill's old passes made him a 512-point tight end in 2024, now 141.
+The limit was set from the inputs before scoring; those most players have stay within about 10.
 Each projects games and a stat line per game, and the total is scored from that line, without two-point tries and
 fumble-recovery touchdowns. `low` and `high` are the 10th and 90th percentile of how the 100 nearest earlier projections turned out.
 
@@ -983,36 +992,102 @@ An input group had to lower the miss overall and in 7 of 10 seasons:
 
 | Group | Change in miss | Seasons better | |
 |---|---|---|---|
-| Team context | -0.46 | 9 | kept |
-| PFF grades | -0.02 | 5 | left out |
-| Injuries, snaps, changed team | +0.03 | 4 | left out |
-| College production, athletic testing | +0.55 | 1 | left out |
+| Team context | -0.48 | 9 | kept |
+| PFF grades | -0.04 | 6 | left out |
+| Injuries, snaps, changed team | +0.00 | 4 | left out |
+| College production, athletic testing | +0.52 | 1 | left out |
 
-**Result on 2020-2025**, which chose nothing, though it was scored six times, as input errors were fixed (an input that
-depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts, 2016's players). `recent`
-beats equal weights by 0.17 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
+**Result on 2020-2025**, which chose nothing, though it was scored seven times, as errors were fixed (an input that
+depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts, 2016's players, one-off statistics; the last was found in these seasons). `recent`
+beats equal weights by 0.19 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
 
 | Against | This model | The other | Difference (95%) |
 |---|---|---|---|
-| Last season's total | 54.4 | 73.4 | -19.1 (-21.4 to -16.6) |
-| Three-year average | 54.4 | 64.1 | -9.8 (-11.7 to -7.8) |
-| FantasyFootball, the project this replaces | 54.3 | 57.9 | -3.6 (-5.1 to -2.0) |
-| ESPN (without 2023) | 54.0 | 54.1 | -0.2 (-2.6 to +2.4) |
+| Last season's total | 54.0 | 73.4 | -19.4 (-21.7 to -17.1) |
+| Three-year average | 54.0 | 64.1 | -10.1 (-12.0 to -8.2) |
+| FantasyFootball, the project this replaces | 53.9 | 57.9 | -4.0 (-5.4 to -2.6) |
+| ESPN | 54.3 | 55.6 | -1.3 (-3.3 to +0.8) |
 
-The model is adopted because it beats both baselines and the old project, and is at no position over 2% worse than the
-old project (tight ends: 0.9%). It is as good as ESPN overall: better for receivers, and behind by 4 to 6 points for quarterbacks and tight ends, which could be chance.
+The model is adopted because it beats both baselines and the old project, and is at no position worse than the
+old project. It is as good as ESPN overall: better for receivers, and behind by about 2 points for quarterbacks and tight ends, which could be chance.
+
+**Against every other system** (`FantasyBenchmarks.ipynb`, `src/modeling/fantasy_benchmarks.py`). Draftable players of
+2020-2025 that both have. The order is the rank correlation within a position and season, averaged:
+
+| Against | Miss: model | Other | Difference (95%) | Order: model | Other | Seasons the model orders better |
+|---|---|---|---|---|---|---|
+| Last season / rookie average | 54.0 | 69.4 | -15.4 (-17.6 to -13.2) | 0.64 | 0.46 | 6 of 6 |
+| ESPN | 54.3 | 55.6 | -1.3 (-3.3 to +0.8) | 0.62 | 0.68 | 0 of 6 |
+| FFToday | 55.2 | 55.4 | -0.2 (-2.3 to +1.9) | 0.60 | 0.65 | 1 of 6 |
+| FantasyPros expert ranks | | | | 0.62 | 0.68 | 0 of 6 |
+| Draft position (ADP) | | | | 0.41 | 0.46 | 2 of 6 |
+
+So the model ties ESPN and FFToday on the average miss but orders players worse than every outside system. ESPN and
+FFToday project 17 to 20 points too high on average (the model: 1 too low), which costs them on the miss, not on the order: without
+each system's average bias by position (known only afterwards) they miss by 54.0 and 53.4, and the model by 55.2.
+
+* **Last season / rookie average**: a veteran's last season per team game times this season's games (0 if he sat out); a
+  rookie gets the average rookie at his position over all earlier seasons from 2000, everyone on a week-1 roster, undrafted
+  or unused included. It is low for the rookies scored, who are picks of rounds 1-3. Not a candidate of the model search.
+* **ESPN** is Mike Clay's draft guide for 2021-2025: `data/raw/espn_guide/<season>.pdf`, from
+  `g.espncdn.com/s/ffldraftkit/23/NFLDK2023_CS_ClayProjections2023.pdf` and the same with another year (none there for 2020).
+  Points are as printed, rounded PPR, and a player ruled out before the season is not listed. A saved guide replaces the
+  feed of its season (`prefer_guides`), because the feed holds the same projections but changed them after the first game:
+  5, 2, 2 and 18 draftable players of 2021, 2022, 2024 and 2025 differ by over 20 points, which lowered ESPN's miss by 0.4 to
+  1.2. The feed also lacks most of 2023. 2020 still comes from it. The 2021 file was saved on September 11, after the first
+  game, but is dated the 9th and shows nothing of it (Michael Gallup, hurt in it, still has 16 games).
+* **FFToday** gives stat lines, scored by our rules, without fumbles. Its pages are dated; 2023's on the day of the first game.
+* **FantasyPros** expert consensus PPR ranks are the last of DynastyProcess's weekly copies before the first game, 5 to 7 days
+  earlier. **ADP** is of Fantasy Football Calculator's 12-team PPR mock drafts, 3 to 9 days before it and 57-77% of the pool. Both are an order, with
+  `rank` and no `points`. 2026's ADP is dated after the first game and is not loaded.
+* **Not used:** Sleeper's past projections were changed during the season (2018-2020 miss by 20 to 26 points; 2023's has no
+  points for Aaron Rodgers, hurt in week 1). FantasyPros and NFL.com no longer show past projections, and CBS shows week 17's.
+  PFF's API has no projections, and its projections page gives only the weeks left; see below for what is loaded.
+
+**PFF's preseason projections** (`bronze.pff_fantasy_season_projections`, `src/pff/season_projections.py`) are season PPR
+points, in `meta.fantasy_benchmarks` as source `pff`. Only 2026 is held, so nothing compares them with the model yet.
+
+* They come from the public Google Sheet that PFF's Rankings Builder
+  (`pff.com/news/fantasy-football-rankings-builder-2026`) reads, saved as `data/raw/pff/season_projections/2026_2026-08-21.csv`.
+  For another season, save its sheet there as `<season>_<date>.csv` before week 1, then run
+  `python3 -m src.pff.season_projections` and `python3 -m src.fantasy.espn`.
+* **The date is PFF's "Last updated" on that page, not the sheet's**, which was saved on January 1, 2027. The contents agree with
+  it: Tank Dell has 120 points and Omar Cooper Jr. 157, against 34 and 82 at FFToday on September 6 and 36 and 74 on PFF's own page
+  of September 13, and Marvin Harrison Jr. is still a Cardinal. A later change to another player cannot be ruled out.
+* PFF's draft rankings page (`pff.com/fantasy/rankings/draft`) also shows season points, but is dated September 13, 2026, after
+  the first game on the 9th. It is not loaded.
+* Points and a rank only, no stat line, so they cannot be scored by our rules. Quarterbacks are about 9 points below ESPN's and 14
+  below FFToday's on average, which may be a scoring difference.
+* The table keeps PFF's fields with `2026 Projection` as `projection` and `2025 ...` as `last_season_...`; unranked players, who have no
+  projection, are only in the file. Players PFF gives 0 and those of other positions are left out of `meta.fantasy_benchmarks`.
+
+**PFF's weekly projections** (`bronze.pff_fantasy_projections`, `src/pff/fantasy_projections.py`) are not in
+`meta.fantasy_benchmarks`, which holds season totals, and no model reads them. The full list needs a PFF+ sign-in (ten
+players without). Signed in at `pff.com/fantasy/projections`, save the response of
+`/api/fantasy/projections?scoring=preset_ppr&weeks=17` as `pff_projections_2026_w17_ppr.json`, then:
+
+```bash
+python3 -m src.pff.fantasy_projections --source ~/Downloads/pff_projections_2026_w17_ppr.json
+```
+
+* Fields are PFF's, plus `season`, `week` and `scoring` from the file name. A statistic PFF does not project for a player is NULL.
+* PFF answers for weeks not over yet: on January 1, 2027 week 16 was empty, so a week missed cannot be had later.
+  `weeks=0` gives the sum of the weeks left, which this table does not take.
+* **Leakage:** PFF updates during the week. Each version is kept; use the last one with `last_updated_at` before kickoff.
+  It is UTC: PFF names no zone, but on January 1, 2027 it was ahead of Eastern time and minutes behind UTC.
+* `player_id` is `pff-player-<silver.players.pff_id>`, or `pff-team-<franchise id>` for a defense. `vor` is -999 for kickers and defenses.
 
 **Limits**
 
-* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 56.3 instead of
-  54.9. ESPN does not date its past projections, so they may be older than what this model sees.
-* Rookies of rounds 1-3 are projected 19 points too low on average, and players who changed teams 11 too high.
-* Ranges hold 75% (QB) to 79% (the others) of outcomes instead of 80%.
+* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 56.6 instead of
+  54.9. ESPN's guides are of the first game day or the day before; its 2020 feed is undated.
+* Rookies of rounds 1-3 are projected 16 points too low on average, and players who changed teams 11 too high.
+* Ranges hold 74% (QB), 77% (TE) and 79% (RB, WR) of outcomes instead of 80%.
 * 2026 has not been scored. The August 2026 projections of both ESPN and the old project are kept for it, and results
   through week 16 had been looked at before this model was designed.
 
-**Comparison data.** `data/raw/espn/` holds ESPN's responses as received; its figures for a season in progress count only
+**Comparison data.** `data/raw/fftoday/`, `ffc_adp/` and `dynastyprocess/` hold the downloads of `outside.py`. Do not fetch a past season again: FFToday has replaced old pages (2018's is dated June 2019), and a download overwrites the saved one. `data/raw/espn/` holds ESPN's responses as received; its figures for a season in progress count only
 the games left, hence the warning above. `data/raw/fantasy_archive/` holds the old project's 2026 projections, ESPN's of August
 2026, and the old model's 2020-2025 backtest. `old_model_walk_forward` is as its own code ran it, with closing lines and with the
 neutral ones of its live run. That code found no depth chart before 2025 and took every player for a reserve, 31 to 42
-points too low on average in those seasons. `old_model_walk_forward_charts` has neutral lines and week-1 charts, and is the one compared here. Neither folder can be downloaded again or is in git.
+points too low on average in those seasons. `old_model_walk_forward_charts` has neutral lines and week-1 charts, and is the one compared here. Neither ESPN's folder nor the archive can be downloaded again, and nothing here is in git.

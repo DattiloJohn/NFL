@@ -27,7 +27,11 @@ from src.core.config import get_logger
 from src.core.sql_helpers import count_rows, fetch_count, table_exists
 from src.nflverse.sources import SOURCES
 from src.pff.api_load import TABLES as PFF_API_TABLES
+from src.pff.fantasy_projections import GRAIN as PROJECTION_GRAIN
+from src.pff.fantasy_projections import TABLE as PROJECTION_TABLE
 from src.pff.load_bronze import EXPORTS, GRAIN
+from src.pff.season_projections import GRAIN as SEASON_PROJECTION_GRAIN
+from src.pff.season_projections import TABLE as SEASON_PROJECTION_TABLE
 from src.players.athletic_testing import build_athletic_testing, build_testing_cards
 from src.players.college import build_college_player_season, build_college_players
 from src.players.college_cards import build_college_cards
@@ -105,6 +109,8 @@ DERIVED_GRAINS: Final[dict[str, tuple[str, ...]]] = {
 OPTIONAL_GRAINS: Final[dict[str, tuple[str, ...]]] = {
     **{export.qualified_table: GRAIN for export in EXPORTS},
     **{table.name: table.grain for table in PFF_API_TABLES},
+    PROJECTION_TABLE: PROJECTION_GRAIN,
+    SEASON_PROJECTION_TABLE: SEASON_PROJECTION_GRAIN,
     RAS_TABLE: RAS_GRAIN,
 }
 """PFF's and RAS's tables: checked when loaded, not required, since their files are not downloaded freely."""

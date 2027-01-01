@@ -364,3 +364,15 @@ def test_a_group_must_help_in_seven_seasons(
 def test_a_date_that_cannot_be_honored_is_refused(arguments: list[str]) -> None:
     with pytest.raises(SystemExit):
         model.main(arguments)
+
+
+def test_a_one_off_statistic_does_not_blow_up_a_ridge_projection() -> None:
+    random = np.random.default_rng(0)
+    # passes thrown by tight ends: a few in 500 player-seasons, then a former quarterback's
+    x = pd.DataFrame({"receptions_1": random.uniform(0, 6, 500), "attempts_3": 0.0})
+    x.loc[:4, "attempts_3"] = 0.05
+    y = pd.DataFrame({"receptions": x["receptions_1"] + 20 * x["attempts_3"]})
+    new = pd.DataFrame({"receptions_1": [3.0, 3.0], "attempts_3": [0.0, 7.9]})
+    usual, switched = model._fit_predict("ridge", x, y, pd.Series(1.0, x.index), new)["receptions"]
+    assert usual == pytest.approx(3, abs=0.2)
+    assert switched < 6
