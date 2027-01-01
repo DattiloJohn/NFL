@@ -72,6 +72,77 @@ FIXED: Final[Mapping[str, str]] = {
     "pressure_to_sack_rate": "Share of pressures that ended in a sack.",
 }
 
+FANTASY_PROJECTION_COLUMNS: Final[Mapping[str, str]] = {
+    "week": "Week projected, 1-18.",
+    "scoring": "PFF's scoring preset behind fantasy_points, fantasy_points_rank and vor (ppr).",
+    "last_updated_at": "When PFF last updated the projections, in UTC. Compare it with kickoff before using a row as a forecast.",
+    "player_id": "PFF's id with a prefix: pff-player-<id>, where <id> equals silver.players.pff_id, or pff-team-<franchise id> for a team defense.",
+    "player_name": "Player name, or the team for a team defense.",
+    "position": "qb, rb, wr, te, k or dst (team defense).",
+    "games": "Opponent, with @ for an away game.",
+    "bye_week": "The team's bye week.",
+    "salary": "Daily fantasy salary; empty in the season-long list.",
+    "fantasy_points": "Projected fantasy points under the scoring preset.",
+    "fantasy_points_rank": "PFF's rank in the list. It follows vor, not fantasy_points.",
+    "vor": "Projected points above a replacement player at the position. -999 is PFF's mark for none (kickers and defenses).",
+    "two_pt": "Projected two-point conversions.",
+    "fumbles": "Projected fumbles.",
+    "fumbles_lost": "Projected fumbles lost.",
+    **{
+        name: f"Projected {words}."
+        for name, words in {
+            "pass_att": "pass attempts", "pass_comp": "completions", "pass_yds": "passing yards",
+            "pass_td": "passing touchdowns", "pass_int": "interceptions thrown", "pass_sacked": "sacks taken",
+            "rush_att": "carries", "rush_yds": "rushing yards", "rush_td": "rushing touchdowns",
+            "recv_targets": "targets", "recv_receptions": "receptions", "recv_yds": "receiving yards",
+            "recv_td": "receiving touchdowns", "return_yds": "return yards", "return_td": "return touchdowns",
+            "fg_made": "field goals made", "fg_att": "field goal attempts",
+            "pat_made": "extra points made", "pat_att": "extra point attempts",
+            "idp_tackles_solo": "solo tackles", "idp_tackles_assist": "assisted tackles",
+            "idp_tackles_for_loss": "tackles for loss", "idp_sacks": "sacks by the player",
+            "idp_int": "interceptions by the player", "idp_pass_defended": "passes defended",
+            "idp_fumbles_forced": "fumbles forced by the player", "idp_fumbles_recovered": "fumbles recovered by the player",
+            "idp_safeties": "safeties by the player", "idp_td": "defensive touchdowns by the player",
+            "dst_sacks": "sacks by the team", "dst_int": "interceptions by the team",
+            "dst_fumbles_forced": "fumbles forced by the team", "dst_fumbles_recovered": "fumbles recovered by the team",
+            "dst_safeties": "safeties by the team", "dst_td": "defensive touchdowns by the team",
+            "dst_return_yds": "return yards by the team", "dst_return_td": "return touchdowns by the team",
+        }.items()
+    },
+    **{
+        f"fg_{part}_{distance}": f"Projected field goals {words} from {text} yards."
+        for part, words in (("made", "made"), ("att", "attempted"))
+        for distance, text in (("20_29", "20-29"), ("30_39", "30-39"), ("40_49", "40-49"), ("50plus", "50 or more"))
+    },
+    **{
+        f"dst_pts_{band}": f"Projected chance (0-1) that the team allows {text} points."
+        for band, text in (
+            ("0", "0"), ("1_6", "1-6"), ("7_13", "7-13"), ("14_20", "14-20"),
+            ("21_27", "21-27"), ("28_34", "28-34"), ("35plus", "35 or more"),
+        )
+    },
+}  # fmt: skip
+"""``bronze.pff_fantasy_projections``, whose short names the rules below would misread."""
+
+FANTASY_SEASON_COLUMNS: Final[Mapping[str, str]] = {
+    "snapshot_date": "Date PFF gives for the projections. Use them only if it is before the season's first game.",
+    "player_id": "PFF's id, equal to silver.players.pff_id, or pff-team-<franchise id> for a team defense.",
+    "player_name": "Player name, or the team for a team defense.",
+    "position": "QB, RB, WR, TE, K or DEF (team defense).",
+    "nfl_team": "Team nickname on the snapshot date, or Free Agent.",
+    "ppr_ranking": "PFF's overall PPR draft rank.",
+    "projection": "Projected PPR points for the whole season. 0 marks a ranked player PFF gives no points, such as a free agent.",
+    "bye_week": "The team's bye week.",
+    "last_season_snaps": "Snaps played the season before.",
+    "last_season_grade": "PFF's grade the season before, 0-100.",
+    "adp": "Average draft position in PFF's sheet.",
+    "last_season_games": "Games the season before, as PFF counts them, with more than 17 for some playoff teams. 0 if none.",
+    "dob": "Birth date.",
+    "age": "Age in PFF's sheet.",
+    "image": "Address of PFF's player photo.",
+}
+"""``bronze.pff_fantasy_season_projections``."""
+
 PFF_LABELS: Final[Mapping[str, str]] = {
     "air_yard_pct_allowed": "Air yard % allowed",
     "air_yard_pct_allowed_rank": "Air yard % allowed rank",

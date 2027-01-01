@@ -16,6 +16,8 @@ python3 -m src.nflverse.fetch                              # download changed re
 python3 -m src.nflverse.load_bronze                        # rebuild bronze.nfl_* and bronze.cfb_*
 python3 -m src.pff.load_bronze                             # optional, PFF's CSV exports in data/raw/pff
 python3 -m src.pff.api_load                                # optional, PFF's API (after silver)
+python3 -m src.pff.fantasy_projections                     # optional, PFF's saved weekly projections (§14)
+python3 -m src.pff.season_projections                      # optional, PFF's saved preseason projections (§14)
 python3 -m src.ras.load_bronze                             # optional, the saved RAS file (§5)
 python3 -m src.warehouse.warehouse --layers silver gold    # rebuild silver and gold (gold reads the PFF tables)
 python3 -m dashboards.build_stat_stability_dashboard       # optional, the Stat stability tab (a few minutes)
@@ -86,7 +88,7 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 |---|---|
 | `src/core/` | Configuration, SQL helpers, HTTP client, franchise codes and names. The general parts come from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23); after a change there, `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core` |
 | `src/nflverse/` | Downloads and bronze load, the college box scores included |
-| `src/pff/` | PFF: API client, API download and load, CSV load |
+| `src/pff/` | PFF: API client, API download and load, CSV load, load of the saved fantasy projections |
 | `src/ras/` | Load of the Relative Athletic Score file |
 | `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards; `athletic_testing.py`: RAS and NFL Combine results of NFL and college players |
@@ -136,6 +138,8 @@ of each download are recorded in `meta.raw_files`. Column definitions come from
 | `bronze.pff_week_*` | season, week, player | PFF's league reports (grades, splits by depth, pressure, scheme), 9 of its team-page reports (`position_*`) and 7 team categories (`team_stats_*`) |
 | `bronze.pff_season_*` | season, `span`, player | Season totals: `span` is `REG`, or `REGPO` with the playoffs. All 19 `position_*` reports, which carry WAR and over-expected rates |
 | `bronze.pff_college_*` | season, player | The league reports of `pff_season_*` for college football (`league=ncaa`), one total a season with the bowls. Requests name weeks 0-20, because a request without weeks adds all-star games (the Senior Bowl) to the totals. PFF's player id is the same in college and the NFL |
+| `bronze.pff_fantasy_projections` | season, week, scoring, `last_updated_at`, player | PFF's weekly fantasy projections, saved by hand from its website, not the API (§14) |
+| `bronze.pff_fantasy_season_projections` | season, `snapshot_date`, player | PFF's preseason full-season PPR projections, saved by hand (§14) |
 | `bronze.pff_games`, `pff_teams`, `pff_rosters` | game; season and franchise; season, team, player, alignment | PFF's ids, teams and depth charts |
 
 A few tables are finer or coarser than a player: `rushing_direction_stats` (player, direction),
@@ -1001,6 +1005,39 @@ beats equal weights by 0.17 points on 2010-2019; the first run had picked equal 
 
 The model is adopted because it beats both baselines and the old project, and is at no position over 2% worse than the
 old project (tight ends: 0.9%). It is as good as ESPN overall: better for receivers, and behind by 4 to 6 points for quarterbacks and tight ends, which could be chance.
+
+**PFF's preseason projections** (`bronze.pff_fantasy_season_projections`, `src/pff/season_projections.py`) are season PPR
+points. Only 2026 is held, and nothing compares them with the model yet.
+
+* They come from the public Google Sheet that PFF's Rankings Builder
+  (`pff.com/news/fantasy-football-rankings-builder-2026`) reads, saved as `data/raw/pff/season_projections/2026_2026-08-21.csv`.
+  For another season, save its sheet there as `<season>_<date>.csv` before week 1, then run
+  `python3 -m src.pff.season_projections`.
+* **The date is PFF's "Last updated" on that page, not the sheet's**, which was saved on January 1, 2027. The contents agree with
+  it: Tank Dell has 120 points and Omar Cooper Jr. 157, against 34 and 82 at FFToday on September 6 and 36 and 74 on PFF's own page
+  of September 13, and Marvin Harrison Jr. is still a Cardinal. A later change to another player cannot be ruled out.
+* PFF's draft rankings page (`pff.com/fantasy/rankings/draft`) also shows season points, but is dated September 13, 2026, after
+  the first game on the 9th. It is not loaded.
+* Points and a rank only, no stat line, so they cannot be scored by our rules. Quarterbacks are about 9 points below ESPN's and 14
+  below FFToday's on average, which may be a scoring difference.
+* The table keeps PFF's fields with `2026 Projection` as `projection` and `2025 ...` as `last_season_...`; unranked players, who have no
+  projection, are only in the file. 0 marks a ranked player PFF gives no points, such as a free agent.
+
+**PFF's weekly projections** (`bronze.pff_fantasy_projections`, `src/pff/fantasy_projections.py`) are not in
+`meta.fantasy_benchmarks`, which holds season totals, and no model reads them. The full list needs a PFF+ sign-in (ten
+players without). Signed in at `pff.com/fantasy/projections`, save the response of
+`/api/fantasy/projections?scoring=preset_ppr&weeks=17` as `pff_projections_2026_w17_ppr.json`, then:
+
+```bash
+python3 -m src.pff.fantasy_projections --source ~/Downloads/pff_projections_2026_w17_ppr.json
+```
+
+* Fields are PFF's, plus `season`, `week` and `scoring` from the file name. A statistic PFF does not project for a player is NULL.
+* PFF answers for weeks not over yet: on January 1, 2027 week 16 was empty, so a week missed cannot be had later.
+  `weeks=0` gives the sum of the weeks left, which this table does not take.
+* **Leakage:** PFF updates during the week. Each version is kept; use the last one with `last_updated_at` before kickoff.
+  It is UTC: PFF names no zone, but on January 1, 2027 it was ahead of Eastern time and minutes behind UTC.
+* `player_id` is `pff-player-<silver.players.pff_id>`, or `pff-team-<franchise id>` for a defense. `vor` is -999 for kickers and defenses.
 
 **Limits**
 
