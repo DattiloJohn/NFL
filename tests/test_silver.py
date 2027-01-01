@@ -13,6 +13,7 @@ from src.warehouse.silver import (
     PLAYER_STAT_COLUMNS,
     TEAM_CHECKED_COLUMNS,
     TEAM_GAMES_WITHOUT_PLAYERS_SQL,
+    build_status,
     games_select,
     player_game_select,
     players_select,
@@ -344,3 +345,23 @@ def test_a_missing_pff_id_is_found_by_name_team_and_season_if_only_one_fits(
     }
     query = f"SELECT count(pff_id) FROM ({players_select()})"
     assert connection.execute(query).fetchone() == (2,)
+
+
+def test_a_chart_slot_loses_line_breaks_and_a_blank_one_is_the_position(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    connection.execute("""
+        CREATE TABLE bronze.nfl_injuries AS
+        SELECT 2016 AS season, 1 AS week, 'REG' AS game_type, 'HOU' AS team, 'a' AS gsis_id,
+               'A' AS full_name, 'RB' AS position, 'Out' AS report_status, '' AS practice_status,
+               '' AS report_primary_injury, now() AS date_modified;
+        CREATE TABLE bronze.nfl_depth_charts AS
+        SELECT 2016 AS file_season, 1 AS week, '' AS dt, 'HOU' AS club_code, '' AS team,
+               gsis_id, formation, '' AS pos_grp, replace(slot, '|', chr(10)) AS depth_position,
+               CAST(NULL AS VARCHAR) AS pos_abb, '1' AS depth_team, 0 AS pos_rank, 'RB' AS position
+        FROM (VALUES ('break', 'Offense', 'TE|'), ('space', 'Offense', ' QB'),
+                     ('blank', 'Offense', '|    '), ('returner', 'Special Teams', '|    ')
+        ) rows(gsis_id, formation, slot)""")
+    build_status(connection)
+    slots = connection.execute("SELECT player_id, slot FROM silver.depth_charts").fetchall()
+    assert dict(slots) == {"break": "TE", "space": "QB", "blank": "RB", "returner": None}

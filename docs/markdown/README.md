@@ -954,11 +954,16 @@ Nothing runs on a schedule. Runs are appended to `meta.fantasy_projections`, and
 **Inputs** (`src/features/fantasy_features.py`, where `DESCRIPTIONS` defines each) are built in memory, a row per
 player and season:
 
-* **Players** are those on a week-1 roster, practice squads left out, including any who then never play. 2000 and
+* **Players** are those on a week-1 roster, practice squads left out, including those who then never play. 2000 and
   2001 have no week-1 rosters, so they use the season's, which includes later signings: trained on, never scored. In 2016
-  the source marks practice squads active, so a player must be on a depth chart too. Two teams of 2017 start in week 2.
-  Before 2016 the roster's status is the season's last, so everyone listed in week 1 counts. Some players suspended in
-  week 1 are missing (Le'Veon Bell 2016). A season without rosters yet uses the newest depth chart.
+  the source marks practice squads active, so an active player must be on a depth chart too. A season without rosters
+  yet uses the newest depth chart.
+* **Missing players:** before 2016 the source gives each player's last status of the season and leaves out most who
+  opened it injured or suspended (Ben Roethlisberger 2010, Jordy Nelson 2015), so those seasons lean toward available players. Adding those
+  who reappear later for the same team was tested on 2017-2025 and rejected: it picks the ones who came back (9.6 games
+  against 4.6 for all such players who had scored 80 points the year before). Suspended players can be missing later too (Le'Veon Bell 2016).
+* **Depth charts** are week 1's (week 2 for two teams of 2017). The source repeats 2003's for 2004, so 2004 has none. Its
+  slots hold line breaks and blanks, which `silver.depth_charts` cleans: a blank slot is the player's position.
 * **Base:** the last three regular seasons per game *his team* played, age, experience, draft pick, depth-chart place.
 * **Team context**, the one extra group adopted: last season's team points, passes and runs, and the three-year
   averages of the team's first quarterback (the best, if a chart lists several first) and of his rivals at the position.
@@ -973,35 +978,35 @@ fumble-recovery touchdowns. `low` and `high` are the 10th and 90th percentile of
 
 **Protocol**, fixed before scoring. Every season is projected from earlier ones. Models are compared on their average
 miss for the draftable pool: the 200 best veterans by a three-year average, and rookies of rounds 1-3. 14 candidates were
-scored on 2010-2019, where the best model missed by 55.0 points, the three-year average by 62.0 and last season's total by 70.6.
+scored on 2010-2019, where the best model missed by 55.1 points, the three-year average by 62.1 and last season's total by 70.7.
 An input group had to lower the miss overall and in 7 of 10 seasons:
 
 | Group | Change in miss | Seasons better | |
 |---|---|---|---|
-| Team context | -0.31 | 8 | kept |
-| PFF grades | -0.04; -0.12 with team context in | 7; 6 | left out |
-| Injuries, snaps, changed team | 0.00 | 6 | left out |
-| College production, athletic testing | +0.60 | 2 | left out |
+| Team context | -0.39 | 9 | kept |
+| PFF grades | -0.01 | 4 | left out |
+| Injuries, snaps, changed team | -0.01 | 4 | left out |
+| College production, athletic testing | +0.57 | 2 | left out |
 
-**Result on 2020-2025**, which chose nothing, though it was scored four times, as input errors were fixed (an input that
-depended on the order of database rows, team codes, undrafted players' first season, early rosters). `recent` beats equal
-weights by 0.03 points on 2010-2019, a tie in practice; the first run, before those fixes, had picked equal weights. Average miss in points, on the players both projections cover:
+**Result on 2020-2025**, which chose nothing, though it was scored five times, as input errors were fixed (an input that
+depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts). `recent`
+beats equal weights by 0.19 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
 
 | Against | This model | The other | Difference (95%) |
 |---|---|---|---|
-| Last season's total | 54.5 | 73.4 | -18.9 (-21.2 to -16.5) |
-| Three-year average | 54.5 | 64.1 | -9.6 (-11.6 to -7.7) |
-| FantasyFootball, the project this replaces | 54.4 | 57.9 | -3.5 (-5.0 to -1.9) |
-| ESPN (without 2023) | 54.1 | 54.1 | 0.0 (-2.5 to +2.5) |
+| Last season's total | 54.4 | 73.4 | -19.1 (-21.4 to -16.6) |
+| Three-year average | 54.4 | 64.1 | -9.8 (-11.7 to -7.8) |
+| FantasyFootball, the project this replaces | 54.3 | 57.9 | -3.6 (-5.1 to -2.0) |
+| ESPN (without 2023) | 54.0 | 54.1 | -0.1 (-2.6 to +2.4) |
 
-It is as good as ESPN overall: better for receivers, and behind by 4 to 5 points for quarterbacks and tight ends, which could be chance.
+It is as good as ESPN overall: better for receivers, and behind by 4 to 6 points for quarterbacks and tight ends, which could be chance.
 
 **Limits**
 
-* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 56.9 instead of
-  54.7. ESPN does not date its past projections, so they may be older than what this model sees.
-* Rookies of rounds 1-3 are projected 17 points too low on average, and players who changed teams 11 too high.
-* Ranges hold 74% (QB) to 80% (TE) of outcomes instead of 80%.
+* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 57.2 instead of
+  55.1. ESPN does not date its past projections, so they may be older than what this model sees.
+* Rookies of rounds 1-3 are projected 19 points too low on average, and players who changed teams 12 too high.
+* Ranges hold 74% (QB) to 79% (TE, WR) of outcomes instead of 80%.
 * 2026 has not been scored. The August 2026 projections of both ESPN and the old project are kept for it, and results
   through week 16 had been looked at before this model was designed.
 
