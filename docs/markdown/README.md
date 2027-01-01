@@ -943,9 +943,9 @@ Season totals in full PPR (`ppr_v2`, `src/players/scoring.py`) for quarterbacks,
 ```bash
 python3 -m src.fantasy.espn --fetch 2027                  # save ESPN's projections: before week 1 only
 python3 -m src.modeling.fantasy_model --project 2027      # project and save; needs the schedule and depth charts
-python3 -m src.modeling.fantasy_model --project 2026 --as-of 2026-08-18   # as known that day (2025 on)
-python3 -m src.modeling.fantasy_model --choose            # candidates and input groups on 2010-2019, about 8 minutes
-python3 -m src.modeling.fantasy_model --confirm           # 2020-2025, about 2 minutes
+python3 -m src.modeling.fantasy_model --project 2026 --as-of 2026-08-18   # with the charts up to that day (2025 on)
+python3 -m src.modeling.fantasy_model --choose            # candidates and input groups on 2010-2019, about 1 minute
+python3 -m src.modeling.fantasy_model --confirm           # 2020-2025, under 1 minute
 ```
 
 Nothing runs on a schedule. Runs are appended to `meta.fantasy_projections`, and the comparison projections are in
@@ -956,12 +956,12 @@ player and season:
 
 * **Players** are those on a week-1 roster, practice squads left out, including those who then never play. 2000 and
   2001 have no week-1 rosters, so they use the season's, which includes later signings: trained on, never scored. In 2016
-  the source marks practice squads active, so an active player must be on a depth chart too. A season without rosters
-  yet uses the newest depth chart.
+  the source marks practice squads active, so an active player must also be on a depth chart or have played in 2015 (Tom
+  Brady, suspended, is on no chart); some practice squad veterans stay in. A season without rosters yet uses the newest depth chart.
 * **Missing players:** before 2016 the source gives each player's last status of the season and leaves out most who
   opened it injured or suspended (Ben Roethlisberger 2010, Jordy Nelson 2015), so those seasons lean toward available players. Adding those
-  who reappear later for the same team was tested on 2017-2025 and rejected: it picks the ones who came back (9.6 games
-  against 4.6 for all such players who had scored 80 points the year before). Suspended players can be missing later too (Le'Veon Bell 2016).
+  who reappear later for the same team was tested on 2017-2025 and rejected: it picks the ones who came back, who
+  played about twice as many games as all such players. Suspended players can be missing later too (Le'Veon Bell 2016).
 * **Depth charts** are week 1's (week 2 for two teams of 2017). The source repeats 2003's for 2004, so 2004 has none. Its
   slots hold line breaks and blanks, which `silver.depth_charts` cleans: a blank slot is the player's position.
 * **Base:** the last three regular seasons per game *his team* played, age, experience, draft pick, depth-chart place.
@@ -978,35 +978,36 @@ fumble-recovery touchdowns. `low` and `high` are the 10th and 90th percentile of
 
 **Protocol**, fixed before scoring. Every season is projected from earlier ones. Models are compared on their average
 miss for the draftable pool: the 200 best veterans by a three-year average, and rookies of rounds 1-3. 14 candidates were
-scored on 2010-2019, where the best model missed by 55.1 points, the three-year average by 62.1 and last season's total by 70.7.
+scored on 2010-2019, where the best model missed by 55.2 points, the three-year average by 62.6 and last season's total by 71.1.
 An input group had to lower the miss overall and in 7 of 10 seasons:
 
 | Group | Change in miss | Seasons better | |
 |---|---|---|---|
-| Team context | -0.39 | 9 | kept |
-| PFF grades | -0.01 | 4 | left out |
-| Injuries, snaps, changed team | -0.01 | 4 | left out |
-| College production, athletic testing | +0.57 | 2 | left out |
+| Team context | -0.46 | 9 | kept |
+| PFF grades | -0.02 | 5 | left out |
+| Injuries, snaps, changed team | +0.03 | 4 | left out |
+| College production, athletic testing | +0.55 | 1 | left out |
 
-**Result on 2020-2025**, which chose nothing, though it was scored five times, as input errors were fixed (an input that
-depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts). `recent`
-beats equal weights by 0.19 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
+**Result on 2020-2025**, which chose nothing, though it was scored six times, as input errors were fixed (an input that
+depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts, 2016's players). `recent`
+beats equal weights by 0.17 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
 
 | Against | This model | The other | Difference (95%) |
 |---|---|---|---|
 | Last season's total | 54.4 | 73.4 | -19.1 (-21.4 to -16.6) |
 | Three-year average | 54.4 | 64.1 | -9.8 (-11.7 to -7.8) |
 | FantasyFootball, the project this replaces | 54.3 | 57.9 | -3.6 (-5.1 to -2.0) |
-| ESPN (without 2023) | 54.0 | 54.1 | -0.1 (-2.6 to +2.4) |
+| ESPN (without 2023) | 54.0 | 54.1 | -0.2 (-2.6 to +2.4) |
 
-It is as good as ESPN overall: better for receivers, and behind by 4 to 6 points for quarterbacks and tight ends, which could be chance.
+The model is adopted because it beats both baselines and the old project, and is at no position over 2% worse than the
+old project (tight ends: 0.9%). It is as good as ESPN overall: better for receivers, and behind by 4 to 6 points for quarterbacks and tight ends, which could be chance.
 
 **Limits**
 
-* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 57.2 instead of
-  55.1. ESPN does not date its past projections, so they may be older than what this model sees.
-* Rookies of rounds 1-3 are projected 19 points too low on average, and players who changed teams 12 too high.
-* Ranges hold 74% (QB) to 79% (TE, WR) of outcomes instead of 80%.
+* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 56.3 instead of
+  54.9. ESPN does not date its past projections, so they may be older than what this model sees.
+* Rookies of rounds 1-3 are projected 19 points too low on average, and players who changed teams 11 too high.
+* Ranges hold 75% (QB) to 79% (the others) of outcomes instead of 80%.
 * 2026 has not been scored. The August 2026 projections of both ESPN and the old project are kept for it, and results
   through week 16 had been looked at before this model was designed.
 

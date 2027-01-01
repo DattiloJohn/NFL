@@ -357,7 +357,7 @@ def add_groups(
 ADOPTED_MODEL: Final[Candidate] = Candidate(
     name="blend per_game recent", kind="blend", target="per_game", half_life=8.0, groups=("team",)
 )
-"""What ``--choose`` picked on 2010-2019 (run 2027-01-01), by 0.03 points over equal weights."""
+"""What ``--choose`` picked on 2010-2019 (run 2027-01-01), by 0.17 points over equal weights."""
 
 
 def add_ranges(projections: pd.DataFrame, backtest: pd.DataFrame) -> pd.DataFrame:
@@ -471,7 +471,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     action.add_argument("--confirm", action="store_true")
     action.add_argument("--project", type=int, metavar="SEASON")
     parser.add_argument(
-        "--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD", help="use this day's depth charts"
+        "--as-of",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="use the newest depth charts up to this day",
     )
     arguments = parser.parse_args(argv)
     if arguments.as_of and (arguments.project or 0) < FIRST_DATED_CHARTS:

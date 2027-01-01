@@ -145,17 +145,23 @@ def test_season_totals_leave_out_the_playoffs() -> None:
 def test_only_2016_drops_active_players_without_a_place_on_a_chart() -> None:
     listed = pd.DataFrame(
         {
-            "season": [2015, 2016, 2016, 2016, 2017],
-            "player_id": ["a", "a", "practice squad", "injured", "a"],
+            "season": [2015, 2016, 2016, 2016, 2016, 2017],
+            "player_id": ["a", "a", "practice squad", "injured", "suspended starter", "a"],
             "team": "AAA",
             "position": "RB",
-            "status": ["ACT", "ACT", "ACT", "RES", "ACT"],
+            "status": ["ACT", "ACT", "ACT", "RES", "ACT", "ACT"],
         }
     )
     charts = listed.iloc[[1]].assign(depth_rank=1)
-    pool = features.player_pool(listed, charts)
+    # who played in 2016 itself is not known before it, so it must not count
+    played = pd.DataFrame(
+        {"season": [2015, 2016], "player_id": ["suspended starter", "practice squad"]}
+    )
+    pool = features.player_pool(listed, charts, played)
     kept = list(zip(pool["season"], pool["player_id"], strict=True))
-    assert kept == [(2015, "a"), (2016, "a"), (2016, "injured"), (2017, "a")]
+    assert kept == [
+        (2015, "a"), (2016, "a"), (2016, "injured"), (2016, "suspended starter"), (2017, "a")
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize("kind", ["ridge", "lightgbm", "blend"])
@@ -201,16 +207,18 @@ def test_adoption_needs_every_rule() -> None:
     one_bad = table.copy()
     one_bad.loc[("old model", "TE"), "other_miss"] = 48.0
     assert not model.is_adopted(one_bad)
-    table.loc[("average", "ALL"), "difference"] = 0.1
-    assert not model.is_adopted(table)
+    for other in ("last season", "average", "old model"):
+        unbeaten = table.copy()
+        unbeaten.loc[(other, "ALL"), "difference"] = 0.1
+        assert not model.is_adopted(unbeaten)
 
 
 def test_a_run_before_the_season_swaps_only_that_seasons_pool() -> None:
     held = tables()
     late_cut = held.charts["season"].eq(2006) & held.charts["player_id"].eq("TE3")
     held = held._replace(charts=held.charts[~late_cut])
-    usual = features.player_pool(held.rosters, held.charts)
-    early = features.player_pool(held.rosters, held.charts, chart_season=2006)
+    usual = features.player_pool(held.rosters, held.charts, held.seasons)
+    early = features.player_pool(held.rosters, held.charts, held.seasons, chart_season=2006)
     sizes = usual.groupby("season").size() - early.groupby("season").size()
     assert sizes[sizes != 0].to_dict() == {2006: 1}
 
@@ -260,7 +268,7 @@ def test_chart_query_stops_at_the_first_kickoff_or_the_day_asked_for() -> None:
         FROM (VALUES (3, TIMESTAMP '2025-08-10 08:00'), (2, TIMESTAMP '2025-09-04 08:00'),
                      (1, TIMESTAMP '2025-09-10 08:00')) days(depth_rank, snapshot_at)""")
     # dated charts hold no week, so the query's first week must come out NULL and still join
-    for as_of, rank in ((None, 2), ("2025-08-20", 3), ("2025-12-01", 2)):
+    for as_of, rank in ((None, 2), ("2025-08-10", 3), ("2025-08-20", 3), ("2025-12-01", 2)):
         charts = connection.execute(features.CHARTS_SQL, {"as_of": as_of}).df()
         assert charts["depth_rank"].tolist() == [rank]
 
@@ -275,14 +283,21 @@ def test_chart_query_reads_every_offense_slot_and_no_2004_chart() -> None:
                CAST(NULL AS TIMESTAMP) AS snapshot_at
         FROM (VALUES (2011, 1, 'Offense', 'QB'), (2011, 1, 'Offense', 'SE'),
                      (2011, 1, 'Offense', 'RTE'), (2011, 1, 'Offense', 'TE/FB'),
-                     (2011, 1, 'Offense', 'HB'), (2011, 1, 'Offense', 'LT'),
+                     (2011, 1, 'Offense', 'HB'), (2011, 1, 'Offense', 'FB'),
+                     (2011, 1, 'Offense', 'RB86'), (2011, 1, 'Offense', 'H-B'),
+                     (2011, 1, 'Offense', 'HB-TE'), (2011, 1, 'Offense', 'FB/TE'),
+                     (2011, 1, 'Offense', 'FL'),
+                     (2011, 1, 'Offense', 'LWR'), (2011, 1, 'Offense', 'RWR'),
+                     (2011, 1, 'Offense', 'WR1'), (2011, 1, 'Offense', 'LT'),
                      (2011, 1, 'Defense', 'RB'), (2011, 1, 'Special Teams', NULL),
                      (2004, 1, 'Offense', 'QB'), (2004, 18, 'Offense', 'QB')
         ) rows(season, week, formation, slot)""")
     charts = connection.execute(features.CHARTS_SQL, {"as_of": None}).df()
     assert set(charts["season"]) == {2011}  # 2004's charts are not read
     assert dict(zip(charts["player_id"], charts["position"], strict=True)) == {
-        "QB": "QB", "SE": "WR", "RTE": "TE", "TE/FB": "TE", "HB": "RB"
+        "QB": "QB", "HB": "RB", "FB": "RB", "RB86": "RB",
+        "RTE": "TE", "TE/FB": "TE", "H-B": "TE", "HB-TE": "TE", "FB/TE": "TE",
+        "SE": "WR", "FL": "WR", "LWR": "WR", "RWR": "WR", "WR1": "WR",
     }  # fmt: skip
 
 
