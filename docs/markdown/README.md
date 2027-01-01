@@ -971,13 +971,16 @@ player and season:
 * **Depth charts** are week 1's (week 2 for two teams of 2017). The source repeats 2003's for 2004, so 2004 has none. Its
   slots hold line breaks and blanks, which `silver.depth_charts` cleans: a blank slot is the player's position.
 * **Base:** the last three regular seasons per game *his team* played, age, experience, draft pick, depth-chart place.
-* **Team context**, the one extra group adopted: last season's team points, passes and runs, and the three-year
+* **Team context**, one of the two extra groups adopted: last season's team points, passes and runs, and the three-year
   averages of the team's first quarterback (the best, if a chart lists several first) and of his rivals at the position.
+* **Role**, the other: his place on the team at his position by three-year average (`team_place`), the average of the best other
+  player there (`best_teammate`), and the draft value of the team's other rookies there (`rookie_rival_value`, the sum of
+  `exp(-pick / 50)`). All from the same roster, earlier seasons and the draft, so known before week 1.
 * A season out of the league is 0 games; what a season did not record is NULL: targets in 2003-2008, and anything before 1999.
   A game counts if he has a statistic line, the only definition all seasons share.
 * No betting lines. Whole-season figures come from earlier seasons only.
 
-**Model: `blend per_game recent` with team context.** Ridge and LightGBM, averaged, fit per position on every season from
+**Model: `blend per_game recent` with team context and role.** Ridge and LightGBM, averaged, fit per position on every season from
 2000, one 8 years older counting half.
 Ridge reads no input as further than 10 standard deviations from the mean (`INPUT_LIMIT`), which stops a statistic almost
 nobody at the position has from running away: Taysom Hill's old passes made him a 512-point tight end in 2024, now 141.
@@ -993,20 +996,39 @@ An input group had to lower the miss overall and in 7 of 10 seasons:
 | Group | Change in miss | Seasons better | |
 |---|---|---|---|
 | Team context | -0.48 | 9 | kept |
+| Role | -0.38 | 8 | kept: with team context in, -0.28 and 8 seasons |
 | PFF grades | -0.04 | 6 | left out |
 | Injuries, snaps, changed team | +0.00 | 4 | left out |
 | College production, athletic testing | +0.52 | 1 | left out |
 
-**Result on 2020-2025**, which chose nothing, though it was scored seven times, as errors were fixed (an input that
-depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts, 2016's players, one-off statistics; the last was found in these seasons). `recent`
+With both groups in, the miss is 54.4 and the order 0.605 (rank correlation; 0.601 with team context alone). Also tried on
+2010-2019 and left out, not in the code. These were also required not to worsen the order. The first four were added to team context, the rest to both groups:
+
+| Change | Change in miss | Seasons better |
+|---|---|---|
+| Share of last season's runs, catches and yards that left the team | +0.15 | 2 |
+| Runs, catches, targets and passes per game played | +0.16 | 4 |
+| Touchdowns expected from where he was given the ball | -0.00 | 4 |
+| Trained on draftable players only | +0.29 | 5 |
+| Other players count a quarter in training | -0.02 | 6 |
+| Changed team, alone | -0.10 | 6 |
+| A rookie's draft value as an input | -0.08 | 6 |
+| A separate model for rookies | -0.00 | 4 |
+| LightGBM averaged over 5 seeds | -0.04 | 6 |
+| Extra trees as a third model | +0.24 | 3 |
+| LightGBM's games fit to the absolute miss | +0.26 | 2 |
+
+**Result on 2020-2025**, which chose nothing, though it was scored eight times: seven as errors were fixed (an input that
+depended on the order of database rows, team codes, undrafted players' first season, early rosters, depth charts, 2016's players, one-off statistics; the last was found in these seasons), and once when role
+was added, which lowered the miss by 0.19 (-0.51 to +0.11, so it could be chance), in 3 of 6 seasons, and left the order as it was. `recent`
 beats equal weights by 0.19 points on 2010-2019; the first run had picked equal weights. Average miss in points, on the players both projections cover:
 
 | Against | This model | The other | Difference (95%) |
 |---|---|---|---|
-| Last season's total | 54.0 | 73.4 | -19.4 (-21.7 to -17.1) |
-| Three-year average | 54.0 | 64.1 | -10.1 (-12.0 to -8.2) |
-| FantasyFootball, the project this replaces | 53.9 | 57.9 | -4.0 (-5.4 to -2.6) |
-| ESPN | 54.3 | 55.6 | -1.3 (-3.3 to +0.8) |
+| Last season's total | 53.8 | 73.4 | -19.6 (-22.0 to -17.2) |
+| Three-year average | 53.8 | 64.1 | -10.3 (-12.1 to -8.4) |
+| FantasyFootball, the project this replaces | 53.7 | 57.9 | -4.1 (-5.7 to -2.7) |
+| ESPN | 54.1 | 55.6 | -1.4 (-3.3 to +0.6) |
 
 The model is adopted because it beats both baselines and the old project, and is at no position worse than the
 old project. It is as good as ESPN overall: better for receivers, and behind by about 2 points for quarterbacks and tight ends, which could be chance.
@@ -1016,15 +1038,17 @@ old project. It is as good as ESPN overall: better for receivers, and behind by 
 
 | Against | Miss: model | Other | Difference (95%) | Order: model | Other | Seasons the model orders better |
 |---|---|---|---|---|---|---|
-| Last season / rookie average | 54.0 | 69.4 | -15.4 (-17.6 to -13.2) | 0.64 | 0.46 | 6 of 6 |
-| ESPN | 54.3 | 55.6 | -1.3 (-3.3 to +0.8) | 0.62 | 0.68 | 0 of 6 |
-| FFToday | 55.2 | 55.4 | -0.2 (-2.3 to +1.9) | 0.60 | 0.65 | 1 of 6 |
+| Last season / rookie average | 53.8 | 69.4 | -15.6 (-17.7 to -13.3) | 0.64 | 0.46 | 6 of 6 |
+| ESPN | 54.1 | 55.6 | -1.4 (-3.5 to +0.5) | 0.62 | 0.68 | 0 of 6 |
+| FFToday | 55.0 | 55.4 | -0.4 (-2.4 to +1.7) | 0.60 | 0.65 | 1 of 6 |
 | FantasyPros expert ranks | | | | 0.62 | 0.68 | 0 of 6 |
 | Draft position (ADP) | | | | 0.41 | 0.46 | 2 of 6 |
+| Sleeper draft position (2021-2025) | | | | 0.54 | 0.61 | 0 of 5 |
+| Yahoo draft position | | | | 0.39 | 0.44 | 1 of 6 |
 
 So the model ties ESPN and FFToday on the average miss but orders players worse than every outside system. ESPN and
-FFToday project 17 to 20 points too high on average (the model: 1 too low), which costs them on the miss, not on the order: without
-each system's average bias by position (known only afterwards) they miss by 54.0 and 53.4, and the model by 55.2.
+FFToday project 17 to 20 points too high on average (the model: 2 too low), which costs them on the miss, not on the order: without
+each system's average bias by position (known only afterwards) they miss by 54.0 and 53.4, and the model by 55.1.
 
 * **Last season / rookie average**: a veteran's last season per team game times this season's games (0 if he sat out); a
   rookie gets the average rookie at his position over all earlier seasons from 2000, everyone on a week-1 roster, undrafted
@@ -1040,8 +1064,18 @@ each system's average bias by position (known only afterwards) they miss by 54.0
 * **FantasyPros** expert consensus PPR ranks are the last of DynastyProcess's weekly copies before the first game, 5 to 7 days
   earlier. **ADP** is of Fantasy Football Calculator's 12-team PPR mock drafts, 3 to 9 days before it and 57-77% of the pool. Both are an order, with
   `rank` and no `points`. 2026's ADP is dated after the first game and is not loaded.
-* **Not used:** Sleeper's past projections were changed during the season (2018-2020 miss by 20 to 26 points; 2023's has no
-  points for Aaron Rodgers, hurt in week 1). FantasyPros and NFL.com no longer show past projections, and CBS shows week 17's.
+* **Sleeper and Yahoo draft positions** (`sleeper_adp`, `yahoo_adp`) are averages over those sites' own leagues, PPR and mostly
+  half PPR. Neither gives a date, so `snapshot_date` is NULL, but they hold no hindsight: in 2023 Aaron Rodgers, hurt in week 1, is
+  still pick 95 and 101, and Kyren Williams, that year's surprise, has none. Sleeper's disagreements with the other three rankings
+  do not follow weeks 1-2 (correlation 0.02). Of the draftable pool Sleeper has 78-100%, Yahoo 50-73%.
+  * Sleeper (`data/raw/sleeper`): 2020 lacks early picks such as Christian McCaffrey and is not loaded.
+  * Yahoo (`data/raw/yahoo_adp`): `preseason_average_pick`. 2020-2021 only have the average over all drafts, some held after week 1,
+    so only players taken in at least half of them are kept; in other seasons that average is within 5 picks of the preseason
+    one, usually 1.
+  * On the 711 players of 2021-2025 that all four rankings have, the order scores 0.48 for Sleeper, 0.45 for the experts, 0.44 for
+    the other two and 0.39 for the model. Sleeper's lead over the experts could be chance (-0.003 to +0.053).
+* **Not used:** Sleeper's past projected points were changed during the season (2018-2020 miss by 20 to 26 points; 2023's has none
+  for Aaron Rodgers). Yahoo's feed has no past points. FantasyPros shows each site's dated draft positions, but only five players without an account. FantasyPros and NFL.com no longer show past projections, and CBS shows week 17's.
   PFF's API has no projections, and its projections page gives only the weeks left; see below for what is loaded.
 
 **PFF's preseason projections** (`bronze.pff_fantasy_season_projections`, `src/pff/season_projections.py`) are season PPR
@@ -1079,14 +1113,16 @@ python3 -m src.pff.fantasy_projections --source ~/Downloads/pff_projections_2026
 
 **Limits**
 
-* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 56.6 instead of
-  54.9. ESPN's guides are of the first game day or the day before; its 2020 feed is undated.
-* Rookies of rounds 1-3 are projected 16 points too low on average, and players who changed teams 11 too high.
-* Ranges hold 74% (QB), 77% (TE) and 79% (RB, WR) of outcomes instead of 80%.
+* These scores use week-1 rosters and charts. With the charts of August 20, 2025 that season's miss was 55.9 instead of
+  53.9. ESPN's guides are of the first game day or the day before; its 2020 feed is undated.
+* Rookies of rounds 1-3 are projected 17 points too low on average, and players who changed teams 11 too high.
+* Ranges hold 73% (QB), 78% (RB) and 80% (WR, TE) of outcomes, against a target of 80%.
+* Role made those rookies slightly worse on 2020-2025: their miss went from 54.2 to 54.6 and their order from 0.60 to 0.57. The order of
+  players who changed teams fell from 0.60 to 0.55. It also marks a starter down when his team drafts his position early.
 * 2026 has not been scored. The August 2026 projections of both ESPN and the old project are kept for it, and results
   through week 16 had been looked at before this model was designed.
 
-**Comparison data.** `data/raw/fftoday/`, `ffc_adp/` and `dynastyprocess/` hold the downloads of `outside.py`. Do not fetch a past season again: FFToday has replaced old pages (2018's is dated June 2019), and a download overwrites the saved one. `data/raw/espn/` holds ESPN's responses as received; its figures for a season in progress count only
+**Comparison data.** `data/raw/fftoday/`, `ffc_adp/`, `dynastyprocess/`, `sleeper/` and `yahoo_adp/` hold the downloads of `outside.py`. Do not fetch a past season again: FFToday has replaced old pages (2018's is dated June 2019), and a download overwrites the saved one. `data/raw/espn/` holds ESPN's responses as received; its figures for a season in progress count only
 the games left, hence the warning above. `data/raw/fantasy_archive/` holds the old project's 2026 projections, ESPN's of August
 2026, and the old model's 2020-2025 backtest. `old_model_walk_forward` is as its own code ran it, with closing lines and with the
 neutral ones of its live run. That code found no depth chart before 2025 and took every player for a reserve, 31 to 42

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -74,6 +75,41 @@ def test_figures_dated_after_the_first_game_are_left_out() -> None:
         }
     )  # fmt: skip
     assert outside.before_kickoff(table, KICKOFFS).index.tolist() == [0]
+
+
+def test_sleeper_and_yahoo_give_preseason_draft_positions(tmp_path: Path) -> None:
+    def sleeper(number: str, pick: float) -> dict[str, object]:
+        player = {"first_name": "A", "last_name": number, "position": "WR"}
+        return {"player_id": number, "player": player, "stats": {"adp_ppr": pick, "pts_ppr": 9.0}}
+
+    def yahoo(name: str, preseason: str, overall: str, drafted: str) -> dict[str, object]:
+        picks = {"preseason_average_pick": preseason, "average_pick": overall}
+        return {
+            "name": {"full": name}, "primary_position": "RB",
+            "draft_analysis": {**picks, "percent_drafted": drafted},
+        }  # fmt: skip
+
+    for site in ("sleeper", "yahoo"):
+        (tmp_path / site).mkdir()
+    for season in (2020, 2021):
+        rows = [sleeper("7", 12.5), sleeper("8", 999.0)]
+        (tmp_path / "sleeper" / f"{season}.json").write_text(json.dumps(rows))
+    late = [yahoo("Starter", "-", "3.1", "1.00"), yahoo("Week 1 Surprise", "-", "99.8", "0.04")]
+    (tmp_path / "yahoo" / "2021.json").write_text(json.dumps(late))
+    dated = [yahoo("Starter", "3.0", "3.4", "1.00"), yahoo("Week 1 Surprise", "-", "60", "0.90")]
+    (tmp_path / "yahoo" / "2022.json").write_text(json.dumps(dated))
+    with duckdb.connect() as connection:
+        connection.execute("CREATE SCHEMA silver")
+        connection.execute(
+            "CREATE TABLE silver.players AS SELECT '7' AS sleeper_id, 'x' AS player_id"
+        )
+        drafted = outside.read_sleeper(tmp_path / "sleeper", connection)
+    assert drafted[["season", "player_id", "rank"]].values.tolist() == [[2021, "x", 12.5]]
+    assert drafted["points"].isna().all()
+    picks = outside.read_yahoo(tmp_path / "yahoo")
+    assert picks[["season", "player_name", "rank"]].values.tolist() == [
+        [2021, "Starter", 3.1], [2022, "Starter", 3.0],
+    ]  # fmt: skip
 
 
 def test_the_ecr_used_is_the_last_preseason_ppr_list(tmp_path: Path) -> None:
