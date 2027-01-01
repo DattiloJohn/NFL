@@ -5,7 +5,8 @@ The season model (:mod:`src.modeling.fantasy_model`) learns regular-season total
 * **Who is in it**: quarterbacks, backs, receivers and tight ends on a week-1 roster (not the
   practice squad), played or not. Week-1 rosters start in 2002, so 2000 and 2001 use the season's
   roster, which includes players signed later: fit on those two seasons, never score them. A season
-  whose week-1 rosters are not published yet uses the newest depth chart.
+  whose week-1 rosters are not published yet uses the newest depth chart. Before 2016 the source
+  leaves out most players who opened the season injured or suspended.
 * **History** is the three regular seasons before, as amounts per game *his team* played, so 16-
   and 17-game seasons compare. A season out of the league is 0 games. Seasons before 1999 are NULL,
   and so is anything a season did not record (targets in 2003-2008).
@@ -29,7 +30,9 @@ FIRST_TRAINING_SEASON: Final[int] = 2000
 FIRST_WEEK_ONE_ROSTERS: Final[int] = 2002
 POSITIONS: Final[tuple[str, ...]] = ("QB", "RB", "WR", "TE")
 CHARTED_ONLY: Final[int] = 2016
-"""The source marks this season's practice squads active, so its pool must be on a depth chart too."""
+"""The source marks this season's practice squads active, so an active player must be charted too."""
+STALE_CHARTS: Final[int] = 2004
+"""The source repeats the 2003 depth charts for this season, so they are not read."""
 LAGS: Final[tuple[int, ...]] = (1, 2, 3)
 UNDRAFTED_PICK: Final[int] = 300
 """An undrafted player's pick: later than any real one."""
@@ -118,14 +121,24 @@ WITH listed AS (
 SELECT CAST(season AS INTEGER) AS season, player_id,
        first(team ORDER BY status <> 'ACT', team) AS team,
        first(CASE WHEN position IN ('FB', 'HB') THEN 'RB' ELSE position END
-             ORDER BY status <> 'ACT', team, position) AS position
+             ORDER BY status <> 'ACT', team, position) AS position,
+       first(status ORDER BY status <> 'ACT', team) AS status
 FROM listed
 WHERE player_id IS NOT NULL AND position IN ('QB', 'RB', 'FB', 'HB', 'WR', 'TE')
 GROUP BY season, player_id
 """
 
-CHARTS_SQL: Final[str] = """
-WITH first_weeks AS (  -- week 2 for the two teams whose 2017 opener a hurricane postponed
+CHARTS_SQL: Final[str] = f"""
+WITH charted AS (
+    SELECT season, week, snapshot_at, team, player_id, depth_rank, slot,
+           CASE WHEN slot = 'QB' THEN 'QB'
+                WHEN regexp_full_match(slot, '(.*/|HB-|[LR])?TE(/.*)?|H-B') THEN 'TE'
+                WHEN regexp_full_match(slot, '[LR]?WR.*|FL|SE') THEN 'WR'
+                WHEN regexp_full_match(slot, 'RB.*|HB|FB') THEN 'RB' END AS position
+    FROM silver.depth_charts
+    WHERE season <> {STALE_CHARTS} AND formation <> 'Defense' AND player_id IS NOT NULL
+),
+first_weeks AS (  -- week 2 for the two teams whose 2017 opener a hurricane postponed
     SELECT season, team, min(week) AS week FROM silver.depth_charts GROUP BY season, team
 ),
 opening AS (
@@ -138,15 +151,12 @@ dated AS (
     GROUP BY d.season
 )
 SELECT d.season, d.team, d.player_id, min(d.depth_rank) AS depth_rank,
-       first(CASE WHEN d.slot IN ('FB', 'HB') THEN 'RB'
-                  WHEN d.slot IN ('LWR', 'RWR') THEN 'WR' ELSE d.slot END
-             ORDER BY d.depth_rank, d.slot) AS position
-FROM silver.depth_charts d
+       first(d.position ORDER BY d.depth_rank, d.slot) AS position
+FROM charted d
 LEFT JOIN dated USING (season)
 JOIN first_weeks f ON f.season = d.season AND f.team = d.team
 WHERE (d.week = f.week OR (d.week IS NULL AND d.snapshot_at = dated.snapshot_at))
-  AND d.player_id IS NOT NULL
-  AND d.slot IN ('QB', 'RB', 'FB', 'HB', 'WR', 'LWR', 'RWR', 'TE')
+  AND d.position IS NOT NULL
 GROUP BY d.season, d.team, d.player_id
 """
 
@@ -257,8 +267,9 @@ def player_pool(
         charts[["season", "player_id", "depth_rank"]], on=["season", "player_id"], how="left"
     )
     pool["chart_order"] = pool.groupby(["season", "team", "position"])["depth_rank"].rank()
-    pool = pool[(pool["season"] != CHARTED_ONLY) | pool["chart_order"].notna()]
-    return pool.drop(columns="depth_rank").reset_index(drop=True)
+    unproven = pool["season"].eq(CHARTED_ONLY) & pool["status"].eq("ACT")
+    pool = pool[~unproven | pool["chart_order"].notna()]
+    return pool.drop(columns=["depth_rank", "status"]).reset_index(drop=True)
 
 
 def add_history(pool: pd.DataFrame, seasons: pd.DataFrame) -> pd.DataFrame:

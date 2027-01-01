@@ -50,8 +50,10 @@ def test_old_model_backtest_is_neutral_lines_and_regular_season(tmp_path: Path) 
         tmp_path / "projection_snapshots.parquet"
     )
     pd.DataFrame(
-        {"season": 2020, "player_id": "a", "week": [1, 17, 18, 1], "expected_ppr": [1, 2, 4, 8],
-         "lines": ["neutral"] * 3 + ["closing"]}
+        {"season": [2020] * 4 + [2021] * 2, "player_id": "a", "week": [1, 17, 18, 1, 18, 19],
+         "expected_ppr": [1, 2, 4, 8, 16, 32],
+         "lines": ["neutral"] * 3 + ["closing"] + ["neutral"] * 2}
     ).to_parquet(tmp_path / "old_model_walk_forward_charts.parquet")  # fmt: skip
     rows = espn.read_archive(tmp_path)
     assert rows.loc[rows["season"] == 2020, "points"].tolist() == [3]
+    assert rows.loc[rows["season"] == 2021, "points"].tolist() == [16]  # 18 weeks from 2021

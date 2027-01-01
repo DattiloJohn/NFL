@@ -751,7 +751,8 @@ def build_status(connection: duckdb.DuckDBPyConnection) -> None:
         ORDER BY season, week, team, player_id, date_modified
         """,
     )
-    # Two source layouts: weekly charts through 2024, dated snapshots (no week) from 2025.
+    # Two source layouts: weekly charts through 2024, dated snapshots (no week) from 2025. Some slots
+    # hold line breaks or nothing else; a blank one is the player's position, except on special teams.
     materialize_table(
         connection,
         _build("silver.depth_charts", ("bronze.nfl_depth_charts",)),
@@ -761,7 +762,10 @@ def build_status(connection: duckdb.DuckDBPyConnection) -> None:
             {franchise_sql("coalesce(club_code, team)")} AS team,
             gsis_id AS player_id,
             coalesce(formation, pos_grp) AS formation,
-            coalesce(depth_position, pos_abb) AS slot,
+            coalesce(
+                nullif(regexp_replace(coalesce(depth_position, pos_abb), '\\s', '', 'g'), ''),
+                CASE WHEN formation <> 'Special Teams' THEN position END
+            ) AS slot,
             coalesce(try_cast(depth_team AS INTEGER), pos_rank) AS depth_rank
         FROM bronze.nfl_depth_charts
         WHERE gsis_id IS NOT NULL

@@ -31,7 +31,7 @@ def tables(seed: int = 0) -> features.FantasyTables:
     players.loc[players["player_id"] == "RB11", "entry_year"] = 2005
     grid = players[["player_id"]].merge(pd.DataFrame({"season": list(SEASONS)}), how="cross")
     rosters = grid[grid["season"] >= 2000].copy()
-    rosters["position"] = rosters["player_id"].str[:2]
+    rosters["position"], rosters["status"] = rosters["player_id"].str[:2], "ACT"
     rosters["team"] = np.where(rosters["player_id"].str[2:].astype(int) % 2, "AAA", "BBB")
     played = grid[
         ~grid["player_id"].eq("WR11") & ~(grid["player_id"].eq("RB11") & grid["season"].lt(2005))
@@ -142,18 +142,20 @@ def test_season_totals_leave_out_the_playoffs() -> None:
     assert season["ppr_points"] == 20
 
 
-def test_2016_needs_a_place_on_a_depth_chart() -> None:
+def test_only_2016_drops_active_players_without_a_place_on_a_chart() -> None:
     listed = pd.DataFrame(
         {
-            "season": [2015, 2016, 2016],
-            "player_id": ["a", "a", "b"],
+            "season": [2015, 2016, 2016, 2016, 2017],
+            "player_id": ["a", "a", "practice squad", "injured", "a"],
             "team": "AAA",
             "position": "RB",
+            "status": ["ACT", "ACT", "ACT", "RES", "ACT"],
         }
     )
     charts = listed.iloc[[1]].assign(depth_rank=1)
     pool = features.player_pool(listed, charts)
-    assert list(zip(pool["season"], pool["player_id"], strict=True)) == [(2015, "a"), (2016, "a")]
+    kept = list(zip(pool["season"], pool["player_id"], strict=True))
+    assert kept == [(2015, "a"), (2016, "a"), (2016, "injured"), (2017, "a")]
 
 
 @pytest.mark.parametrize("kind", ["ridge", "lightgbm", "blend"])
@@ -232,7 +234,8 @@ def test_roster_query_reads_the_first_week_as_it_was_known() -> None:
         CREATE SCHEMA bronze;
         CREATE TABLE bronze.nfl_weekly_rosters AS
         SELECT *, 'REG' AS game_type FROM (VALUES
-            (2010, 1, 'SD', 'RB', 'cut later', 'CUT'), (2010, 2, 'SD', 'RB', 'signed later', 'ACT'),
+            (2015, 1, 'SD', 'RB', 'cut later', 'CUT'), (2015, 2, 'SD', 'RB', 'signed later', 'ACT'),
+            (2016, 1, 'SD', 'RB', 'cut', 'CUT'), (2016, 1, 'SD', 'RB', 'injured', 'RES'),
             (2020, 1, 'LAC', 'FB', 'active', 'ACT'), (2020, 1, 'LAC', 'RB', 'practice squad', 'DEV'),
             (2020, 2, 'LAC', 'RB', 'signed later', 'ACT')
         ) rows(season, week, team, position, gsis_id, status);
@@ -240,7 +243,8 @@ def test_roster_query_reads_the_first_week_as_it_was_known() -> None:
         SELECT 2000 AS season, 'STL' AS team, 'QB' AS position, 'early' AS gsis_id""")
     listed = connection.execute(features.ROSTERS_SQL + " ORDER BY season").fetchall()
     assert listed == [
-        (2000, "early", "LA", "QB"), (2010, "cut later", "LAC", "RB"), (2020, "active", "LAC", "RB")
+        (2000, "early", "LA", "QB", "ACT"), (2015, "cut later", "LAC", "RB", "CUT"),
+        (2016, "injured", "LAC", "RB", "RES"), (2020, "active", "LAC", "RB", "ACT"),
     ]  # fmt: skip
 
 
@@ -250,7 +254,8 @@ def test_chart_query_stops_at_the_first_kickoff_or_the_day_asked_for() -> None:
         CREATE SCHEMA silver;
         CREATE TABLE silver.games AS SELECT 2025 AS season, TIMESTAMP '2025-09-04 20:20' AS kickoff;
         CREATE TABLE silver.depth_charts AS
-        SELECT 2025 AS season, 'AAA' AS team, 'a' AS player_id, 'RB' AS slot, depth_rank,
+        SELECT 2025 AS season, 'AAA' AS team, 'a' AS player_id, '3WR 1TE' AS formation,
+               'RB' AS slot, depth_rank,
                CAST(NULL AS INTEGER) AS week, snapshot_at
         FROM (VALUES (3, TIMESTAMP '2025-08-10 08:00'), (2, TIMESTAMP '2025-09-04 08:00'),
                      (1, TIMESTAMP '2025-09-10 08:00')) days(depth_rank, snapshot_at)""")
@@ -260,18 +265,42 @@ def test_chart_query_stops_at_the_first_kickoff_or_the_day_asked_for() -> None:
         assert charts["depth_rank"].tolist() == [rank]
 
 
-def test_an_undrafted_players_first_season_is_the_one_he_signed_in() -> None:
+def test_chart_query_reads_every_offense_slot_and_no_2004_chart() -> None:
+    connection = duckdb.connect()
+    connection.execute("""
+        CREATE SCHEMA silver;
+        CREATE TABLE silver.games AS SELECT 2011 AS season, TIMESTAMP '2011-09-08 20:30' AS kickoff;
+        CREATE TABLE silver.depth_charts AS
+        SELECT season, week, 'AAA' AS team, slot AS player_id, formation, slot, 1 AS depth_rank,
+               CAST(NULL AS TIMESTAMP) AS snapshot_at
+        FROM (VALUES (2011, 1, 'Offense', 'QB'), (2011, 1, 'Offense', 'SE'),
+                     (2011, 1, 'Offense', 'RTE'), (2011, 1, 'Offense', 'TE/FB'),
+                     (2011, 1, 'Offense', 'HB'), (2011, 1, 'Offense', 'LT'),
+                     (2011, 1, 'Defense', 'RB'), (2011, 1, 'Special Teams', NULL),
+                     (2004, 1, 'Offense', 'QB'), (2004, 18, 'Offense', 'QB')
+        ) rows(season, week, formation, slot)""")
+    charts = connection.execute(features.CHARTS_SQL, {"as_of": None}).df()
+    assert set(charts["season"]) == {2011}  # 2004's charts are not read
+    assert dict(zip(charts["player_id"], charts["position"], strict=True)) == {
+        "QB": "QB", "SE": "WR", "RTE": "TE", "TE/FB": "TE", "HB": "RB"
+    }  # fmt: skip
+
+
+def test_first_season_is_the_draft_or_for_the_undrafted_when_he_signed() -> None:
     connection = duckdb.connect()
     connection.execute("""
         CREATE SCHEMA silver; CREATE SCHEMA bronze;
         CREATE TABLE silver.players AS
         SELECT 'a' AS player_id, 'A' AS player_name, DATE '1998-01-01' AS birth_date,
-               NULL AS draft_round, NULL AS draft_pick, NULL AS draft_year, 2023 AS first_season;
-        CREATE TABLE bronze.nfl_players AS SELECT 'a' AS gsis_id, 2021 AS rookie_season;
+               NULL AS draft_round, NULL AS draft_pick, NULL AS draft_year, 2023 AS first_season
+        UNION ALL SELECT 'b', 'B', DATE '1998-01-01', 7, 250, 2020, 2022;
+        CREATE TABLE bronze.nfl_players AS
+        SELECT * FROM (VALUES ('a', 2021), ('b', 2022)) rows(gsis_id, rookie_season);
         CREATE TABLE silver.athletic_testing AS
         SELECT 'a' AS player_id, 2021 AS draft_year, 5.0 AS ras, 4.5 AS combine_forty,
                4.5 AS ras_forty, 210 AS combine_weight, 210 AS ras_weight""")
-    assert connection.execute(features.PLAYERS_SQL).df()["entry_year"].tolist() == [2021]
+    players = connection.execute(features.PLAYERS_SQL).df().set_index("player_id")
+    assert players["entry_year"].to_dict() == {"a": 2021, "b": 2020}
 
 
 def test_a_season_has_17_games_from_2021() -> None:
