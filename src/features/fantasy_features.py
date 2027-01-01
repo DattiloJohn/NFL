@@ -30,7 +30,8 @@ FIRST_TRAINING_SEASON: Final[int] = 2000
 FIRST_WEEK_ONE_ROSTERS: Final[int] = 2002
 POSITIONS: Final[tuple[str, ...]] = ("QB", "RB", "WR", "TE")
 CHARTED_ONLY: Final[int] = 2016
-"""The source marks this season's practice squads active, so an active player must be charted too."""
+"""The source marks this season's practice squads active, so an active player must also be on a depth
+chart or have played the season before."""
 STALE_CHARTS: Final[int] = 2004
 """The source repeats the 2003 depth charts for this season, so they are not read."""
 LAGS: Final[tuple[int, ...]] = (1, 2, 3)
@@ -147,7 +148,7 @@ opening AS (
 dated AS (
     SELECT d.season, max(d.snapshot_at) AS snapshot_at
     FROM silver.depth_charts d JOIN opening o USING (season)
-    WHERE d.snapshot_at < least(o.kickoff, coalesce(CAST($as_of AS TIMESTAMP), o.kickoff))
+    WHERE d.snapshot_at < least(o.kickoff, coalesce(CAST($as_of AS DATE) + INTERVAL 1 DAY, o.kickoff))
     GROUP BY d.season
 )
 SELECT d.season, d.team, d.player_id, min(d.depth_rank) AS depth_rank,
@@ -231,7 +232,7 @@ class FantasyTables(NamedTuple):
 
 
 def load_tables(connection: duckdb.DuckDBPyConnection, as_of: str | None = None) -> FantasyTables:
-    """Read the inputs. ``as_of`` uses the dated depth charts (from 2025) known on that day."""
+    """Read the inputs. ``as_of`` uses the dated depth charts (from 2025) up to and with that day's."""
     queries = (
         SEASONS_SQL, ROSTERS_SQL, CHARTS_SQL, PLAYERS_SQL, COLLEGE_SQL,
         INJURIES_SQL, TEAMS_SQL, PFF_SQL, CALENDAR_SQL,
@@ -250,7 +251,10 @@ def games_in_season(season: pd.Series[int]) -> pd.Series[int]:
 
 
 def player_pool(
-    rosters: pd.DataFrame, charts: pd.DataFrame, chart_season: int | None = None
+    rosters: pd.DataFrame,
+    charts: pd.DataFrame,
+    seasons: pd.DataFrame,
+    chart_season: int | None = None,
 ) -> pd.DataFrame:
     """Season, player, team, position and chart order.
 
@@ -267,8 +271,9 @@ def player_pool(
         charts[["season", "player_id", "depth_rank"]], on=["season", "player_id"], how="left"
     )
     pool["chart_order"] = pool.groupby(["season", "team", "position"])["depth_rank"].rank()
+    veterans = seasons.loc[seasons["season"] == CHARTED_ONLY - 1, "player_id"]
     unproven = pool["season"].eq(CHARTED_ONLY) & pool["status"].eq("ACT")
-    pool = pool[~unproven | pool["chart_order"].notna()]
+    pool = pool[~unproven | pool["chart_order"].notna() | pool["player_id"].isin(veterans)]
     return pool.drop(columns=["depth_rank", "status"]).reset_index(drop=True)
 
 
@@ -364,7 +369,7 @@ def add_outcome(frame: pd.DataFrame, seasons: pd.DataFrame, calendar: pd.DataFra
 
 def build_frame(tables: FantasyTables, chart_season: int | None = None) -> pd.DataFrame:
     """The model frame: every pool player of every season from 2000."""
-    pool = player_pool(tables.rosters, tables.charts, chart_season)
+    pool = player_pool(tables.rosters, tables.charts, tables.seasons, chart_season)
     pool = pool[pool["season"] >= FIRST_TRAINING_SEASON]
     frame = add_history(pool, tables.seasons)
     frame = add_biography(frame, tables.players, tables.college)
