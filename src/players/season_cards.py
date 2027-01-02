@@ -347,7 +347,7 @@ MIN_SITUATION_PLAYS: Final[int] = 10
 
 _LOCATED_SINCE_2006: Final[str] = "season >= 2006 AND pass_location IS NOT NULL"
 _EVENT_COLUMNS: Final[str] = (
-    "down, qtr, half_seconds_remaining, yardline_100, epa, success, air_yards, yards_gained, "
+    "game_id, play_id, down, qtr, half_seconds_remaining, yardline_100, epa, success, air_yards, yards_gained, "
     "pass_attempt, complete_pass, shotgun, no_huddle, qb_hit, wpa, run_gap, pass_location, "
     "is_play_action"
 )
@@ -360,7 +360,7 @@ def _situation(
     """Mean of ``expression`` (times ``scale``) over plays matching ``condition``; NULL if too few."""
     return (
         f"CASE WHEN count(*) FILTER (WHERE {condition}) >= {minimum} "
-        f"THEN {scale} * avg({expression}) FILTER (WHERE {condition}) END"
+        f"THEN {scale} * avg({expression} ORDER BY game_id, play_id) FILTER (WHERE {condition}) END"
     )
 
 
@@ -520,19 +520,18 @@ def situational_ctes(game_key: str = "", minimum: int = MIN_SITUATION_PLAYS) -> 
 
     With ``game_key=", game_id"`` there is one row per game rather than per season.
     """
-    columns = f"{_EVENT_COLUMNS}{game_key}"
     situation = partial(_situation, minimum=minimum)
     return f"""events AS (
             -- what each role is judged on: a quarterback's dropbacks, a runner's carries, a receiver's targets
             SELECT season, coalesce(passer_player_id, rusher_player_id) AS player_id, 'QB' AS kind,
-                   {columns}
+                   {_EVENT_COLUMNS}
             FROM scrimmage_ftn WHERE qb_dropback = 1 AND {_NOT_KNEEL_OR_SPIKE}
             UNION ALL
-            SELECT season, rusher_player_id, 'RB', {columns}
+            SELECT season, rusher_player_id, 'RB', {_EVENT_COLUMNS}
             FROM scrimmage_ftn
             WHERE rush_attempt = 1 AND coalesce(qb_dropback, 0) = 0 AND {_NOT_KNEEL_OR_SPIKE}
             UNION ALL
-            SELECT season, receiver_player_id, 'REC', {columns}
+            SELECT season, receiver_player_id, 'REC', {_EVENT_COLUMNS}
             FROM scrimmage_ftn
             WHERE pass_attempt = 1 AND receiver_player_id IS NOT NULL AND {_NOT_KNEEL_OR_SPIKE}
               -- 2003-2008 name the target on completions only, so every rate would be inflated
@@ -559,7 +558,7 @@ def situational_ctes(game_key: str = "", minimum: int = MIN_SITUATION_PLAYS) -> 
                        AS outside_run_rate,
                    {situation("CAST(pass_location = 'middle' AS INTEGER)", _LOCATED_SINCE_2006, 100)}
                        AS middle_target_rate,
-                   sum(wpa) AS win_probability_added
+                   sum(wpa ORDER BY game_id, play_id) AS win_probability_added
             FROM events GROUP BY ALL
         )"""
 

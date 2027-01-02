@@ -451,7 +451,8 @@ def save_predictions(connection: duckdb.DuckDBPyConnection, picks: pd.DataFrame,
         CREATE TABLE IF NOT EXISTS meta.game_predictions (
             predicted_at TIMESTAMPTZ, model VARCHAR, game_id VARCHAR,
             home_win_probability DOUBLE, elo_prob_home DOUBLE,
-            home_qb_name VARCHAR, away_qb_name VARCHAR
+            home_qb_name VARCHAR, away_qb_name VARCHAR,
+            PRIMARY KEY (predicted_at, model, game_id)
         )""")
     connection.register("_picks", pregame)
     connection.execute(
@@ -473,12 +474,13 @@ def record_run(
     ).stdout.strip()  # fmt: skip
     connection.execute("""
         CREATE TABLE IF NOT EXISTS meta.model_runs (
-            run_id BIGINT, recorded_at TIMESTAMPTZ, model VARCHAR, code_version VARCHAR,
+            run_id BIGINT PRIMARY KEY, recorded_at TIMESTAMPTZ, model VARCHAR, code_version VARCHAR,
             games BIGINT, brier DOUBLE, config VARCHAR
         )""")
     connection.execute("""
         CREATE TABLE IF NOT EXISTS meta.model_run_predictions (
-            run_id BIGINT, game_id VARCHAR, probability DOUBLE
+            run_id BIGINT REFERENCES meta.model_runs (run_id), game_id VARCHAR, probability DOUBLE,
+            PRIMARY KEY (run_id, game_id)
         )""")
     row = connection.execute("SELECT coalesce(max(run_id), 0) + 1 FROM meta.model_runs").fetchone()
     run_id = int(row[0]) if row else 1

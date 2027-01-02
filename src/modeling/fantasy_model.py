@@ -57,6 +57,7 @@ from src.features.fantasy_features import (
 )
 from src.modeling.calibration_metrics import SEED
 from src.warehouse.database import connect
+from src.warehouse.keys import add_primary_key
 
 logger = get_logger(__name__)
 
@@ -467,6 +468,7 @@ def save_projections(connection: duckdb.DuckDBPyConnection, projections: pd.Data
     connection.execute(
         f"CREATE TABLE IF NOT EXISTS meta.fantasy_projections AS {select} LIMIT 0", name
     )
+    add_primary_key(connection, "meta.fantasy_projections")
     connection.execute(f"INSERT INTO meta.fantasy_projections {select}", name)
     connection.unregister("_projections")
     return len(projections)

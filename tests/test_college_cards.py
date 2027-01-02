@@ -18,6 +18,7 @@ from src.players.college_cards import (
     player_season_card_select,
     stats_of,
     team_season_select,
+    values_sql,
 )
 from src.players.college_games import (
     BOX_COLUMNS,
@@ -494,3 +495,18 @@ def test_the_studys_games_add_up_to_the_card(
 def test_every_box_score_field_is_in_the_fixture() -> None:
     for _, source in BOX_COLUMNS.values():
         assert any(f'"{name}"' in source for name in BOX_FIELDS), source
+
+
+def test_equal_sums_tie_whatever_order_they_are_added_in() -> None:
+    entry = next(e for e in stats_of("REC") if e.stat == "target_win_probability_added")
+    games = {"first": (0.1, 0.2, 0.3), "second": (0.3, 0.2, 0.1)}
+    rows = ", ".join(
+        f"('{name}', {wpa}, 1, 1)" for name, amounts in games.items() for wpa in amounts
+    )
+    with duckdb.connect() as connection:
+        connection.execute("SET threads = 1")
+        values = connection.execute(
+            f"SELECT player, {values_sql((entry,))} "
+            f"FROM (VALUES {rows}) AS t(player, target_wpa, play_targets, receptions) GROUP BY player"
+        ).fetchall()
+    assert {value for _, value in values} == {0.6}

@@ -90,7 +90,7 @@ The MLB dashboard also uses port 8765; pass `--port` if it is running.
 | `src/nflverse/` | Downloads and bronze load, the college box scores included |
 | `src/pff/` | PFF: API client, API download and load, CSV load, load of the saved fantasy projections |
 | `src/ras/` | Load of the Relative Athletic Score file |
-| `src/warehouse/` | Layer orchestrator, build records, quality gates, silver |
+| `src/warehouse/` | Layer orchestrator, build records, quality gates, silver; `contracts.py`: every table's key and references; `keys.py`: puts the keys into DuckDB and checks them; `health.py`: the check-up (§9) |
 | `src/players/` | PPR scoring, gold season cards (`season_cards.py`: the main card; `stat_cards.py`: every other statistic; `stat_sources.py`: the source each card's tooltip names); `college.py`: college season totals and their link to NFL players; `college_games.py` and `college_cards.py`: college games, box scores and cards; `athletic_testing.py`: RAS and NFL Combine results of NFL and college players |
 | `src/analysis/` | `stat_stability.py`: reliability and predictive power of stats; `card_games.py`: the card's statistics game by game; `college_stability.py`: the same study for college |
 | `src/features/` | `elo.py`: team ratings; `game_features.py`: one row per game with its pre-kickoff inputs; `extra_inputs.py`, `grade_inputs.py`: inputs tested, not in the model; `fantasy_features.py`: one row per player-season (§14) |
@@ -163,8 +163,26 @@ differ for many passers because PFF's values have since changed.
 | platinum | Model-ready features (empty: the model builds its inputs in memory from silver, §10) |
 | meta | Build records, raw-file records, quality results |
 
-The grain of every silver and gold table is declared in `DERIVED_GRAINS`
-(`src/warehouse/warehouse.py`) and checked by `--validate`. Player ids from other sources
+### Keys
+
+`src/warehouse/contracts.py` declares each table's key and its references (since 2027-01-01):
+
+* **Primary keys are enforced by DuckDB.** Every build adds the key after checking that no value is repeated
+  or empty; if one is, the build is rolled back and the old table stays. `UNENFORCED` lists the exceptions, which
+  `--validate` checks for repeats instead: seven tables whose key can be empty, and the two long card tables
+  (`gold.player_stat_card`, `gold.college_player_stat_card`), whose indexes would add about 1.6 GB.
+* **No key:** `bronze.nfl_rosters` and `nfl_weekly_rosters` repeat players in the source, `nfl_combine` has no id
+  for every player, and `nfl_players` is keyed once cleaned, as `silver.players`.
+* **Foreign keys are checked by `--validate`, not enforced.** DuckDB (1.5.4) refuses to replace a table that an
+  enforced foreign key points at, so one on `silver.games` would stop every rebuild. A missing parent fails the
+  validation, and so the daily update, where the parent is built to hold every child; it is a warning where the
+  two come from separate feeds. `known_orphans` counts the exceptions known on 2027-01-01. The one enforced
+  foreign key is `meta.model_run_predictions` to `meta.model_runs`, which are only appended to.
+* PFF's bronze tables have primary keys but no references: PFF publishes no list of players.
+* **The keys are for correctness, not speed**, and there are no other indexes: tables are stored sorted, and typical
+  reads take 1 to 135 ms with or without them.
+
+Player ids from other sources
 (`pfr_id`, `pff_id`, `espn_id`, `sleeper_id`) are columns of `silver.players`; PFF's `player_id`
 equals `pff_id`. Where nflverse has no `pff_id` yet (many rookies), it is found in PFF's weekly reports
 by name, team and season, only if one player fits one PFF id; the same rule gives the known id for all
@@ -199,6 +217,8 @@ by name, team and season, only if one player fits one PFF id; the same rule give
   Fiedler's, Favre's and Bryant's season totals then equal the published ones; Miller's run and
   fumble are on NFL.com. `silver.plays` still has no id for these plays, so panels built from it omit
   them, as do the source's air-yard figures.
+* `silver.plays` has no id where the source writes `0` for a player (one 2000 conversion). One 1999 line, Steve
+  Bono's for Carolina in week 9, has no team in the source and is left as published.
 * Betting lines (`silver.game_lines`) and observed weather (`silver.game_weather`) are kept apart
   from `silver.games`.
 
@@ -298,6 +318,9 @@ against FBS players of the role or FBS teams:
   carries, or of a team's games) and PFF's season totals. Before using PFF's figure for an NFL one, the two were compared on NFL
   players: sacks, depth of target, catch rate, first downs, snap share and the like correlate at 0.9 or more. Pressured
   (0.68), blitzed (0.81) and play-action (0.89) rates do not, so their label ends in `(PFF)`. So do punts inside the 20, which PFF counts 8% higher (r = 0.97). Outside runs, targets over the middle, and quarterback hit and hurry rates were too far off to use.
+* Values are rounded to 9 decimals (2027-01-01). The source gives win probability to two, so many players are tied,
+  and unrounded sums split the ties differently in each build: about 2,700 of 1.9 million percentiles used to move by
+  up to 2 between two builds of the same data.
 * College EPA comes from another model than nflverse's: compare it among college players only. SportsDataverse's completion % over expected is not used: its expected rate ignores the depth of the throw (r = 0.04; the NFL's -0.72), so it repeats completion % (r = 0.96). A scramble is a run in the college plays and a dropback in the NFL's, which the labels say. A receiver's touchdown rate is
   per target, as in the NFL (from 2014; it was per catch). PPR points start in 2016, with fumbles, and leave out two-point conversions.
 * A box score names no position, so the role is what a player did: QB, RB, REC (receivers and tight ends
@@ -674,10 +697,14 @@ python3 -m pytest
 python3 -m mypy
 python3 -m ruff check src dashboards tests
 python3 -m src.warehouse.warehouse --check       # stale tables
-python3 -m src.warehouse.warehouse --validate    # tables present, documented and unique
+python3 -m src.warehouse.warehouse --validate    # tables present, documented, keys and references hold
+python3 -m src.warehouse.health                  # all of the above, failed gates, file size, query times
+python3 -m src.warehouse.keys --apply            # add missing primary keys to an older warehouse
 ```
 
-Quality gates run inside each build and roll it back on failure: games per finished season, no duplicate
+`health` only reads and exits 1 on a problem. The `warehouse-health` skill (`.claude/skills/`) runs it.
+
+Quality gates run inside each build and roll it back on failure: games per finished season, primary
 keys, play-by-play final scores match the schedule, team statistics match the sum of players (only
 the differences listed in §6 are allowed), and eleven well-known season totals are reproduced.
 

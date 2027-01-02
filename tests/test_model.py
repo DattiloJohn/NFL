@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import duckdb
 import numpy as np
 import pandas as pd
@@ -22,6 +24,7 @@ from src.features.game_features import (
 )
 from src.modeling import backtest, win_model
 from src.modeling.calibration_metrics import paired_brier_difference
+from src.warehouse.database import connect
 
 TEAMS = ("AAA", "BBB", "CCC", "DDD")
 
@@ -352,3 +355,13 @@ def test_only_games_not_yet_started_are_saved() -> None:
     assert win_model.save_predictions(connection, picks, "elo") == 1
     rows = connection.execute("SELECT game_id FROM meta.game_predictions").fetchall()
     assert rows == [("future",)]
+
+
+def test_a_recorded_run_keeps_its_keys(tmp_path: Path) -> None:
+    games = pd.DataFrame({"game_id": ["a", "b"], "home_win": [1, 0], "probability": [0.7, 0.4]})
+    with connect(path=tmp_path / "w.duckdb") as connection:
+        runs = [win_model.record_run(connection, win_model.TUNED_BLEND, games) for _ in range(2)]
+        assert runs == [1, 2]
+        for broken in ("(2, 'a', 0.5)", "(9, 'a', 0.5)"):  # a repeated game, then an unknown run
+            with pytest.raises(duckdb.ConstraintException):
+                connection.execute(f"INSERT INTO meta.model_run_predictions VALUES {broken}")

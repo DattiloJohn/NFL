@@ -75,7 +75,12 @@ SOURCES: Final[tuple[Source, ...]] = (
         key=("team", "season", "week"),
     ),
     Source(table="nfl_players", release_tag="players", file_pattern=_single("players")),
-    Source(table="nfl_teams", release_tag="teams", file_pattern=_single("teams_colors_logos")),
+    Source(
+        table="nfl_teams",
+        release_tag="teams",
+        file_pattern=_single("teams_colors_logos"),
+        key=("team_abbr",),
+    ),
     Source(table="nfl_rosters", release_tag="rosters", file_pattern=_seasonal("roster")),
     Source(
         table="nfl_weekly_rosters",
@@ -102,42 +107,59 @@ SOURCES: Final[tuple[Source, ...]] = (
         key=("nflverse_game_id", "play_id"),
     ),
     Source(
-        table="nfl_ngs_passing", release_tag="nextgen_stats", file_pattern=_single("ngs_passing")
+        table="nfl_ngs_passing",
+        release_tag="nextgen_stats",
+        file_pattern=_single("ngs_passing"),
+        key=("season", "season_type", "week", "player_gsis_id"),
     ),
     Source(
         table="nfl_ngs_receiving",
         release_tag="nextgen_stats",
         file_pattern=_single("ngs_receiving"),
+        key=("season", "season_type", "week", "player_gsis_id"),
     ),
     Source(
-        table="nfl_ngs_rushing", release_tag="nextgen_stats", file_pattern=_single("ngs_rushing")
+        table="nfl_ngs_rushing",
+        release_tag="nextgen_stats",
+        file_pattern=_single("ngs_rushing"),
+        key=("season", "season_type", "week", "player_gsis_id"),
     ),
     Source(
         table="nfl_pfr_week_pass",
         release_tag="pfr_advstats",
         file_pattern=_seasonal("advstats_week_pass"),
+        key=("game_id", "pfr_player_id"),
     ),
     Source(
         table="nfl_pfr_week_rush",
         release_tag="pfr_advstats",
         file_pattern=_seasonal("advstats_week_rush"),
+        key=("game_id", "pfr_player_id"),
     ),
     Source(
         table="nfl_pfr_week_rec",
         release_tag="pfr_advstats",
         file_pattern=_seasonal("advstats_week_rec"),
+        key=("game_id", "pfr_player_id"),
     ),
     Source(
         table="nfl_pfr_week_def",
         release_tag="pfr_advstats",
         file_pattern=_seasonal("advstats_week_def"),
+        key=("game_id", "pfr_player_id"),
     ),
     Source(
         table="nfl_ftn_charting",
         release_tag="ftn_charting",
         file_pattern=_seasonal("ftn_charting"),
+        key=("nflverse_game_id", "nflverse_play_id"),
     ),
-    Source(table="nfl_draft_picks", release_tag="draft_picks", file_pattern=_single("draft_picks")),
+    Source(
+        table="nfl_draft_picks",
+        release_tag="draft_picks",
+        file_pattern=_single("draft_picks"),
+        key=("season", "pick"),
+    ),
     Source(table="nfl_combine", release_tag="combine", file_pattern=_single("combine")),
     Source(
         table="cfb_player_games",

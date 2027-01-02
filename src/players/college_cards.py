@@ -491,8 +491,12 @@ def _pff_of(role: CollegeRole) -> tuple[str, ...]:
 
 
 def values_sql(entries: tuple[CollegeStat, ...]) -> SqlText:
-    """Each entry's value over the rows of the enclosing GROUP BY."""
-    return ", ".join(f"CAST({entry.sql} AS DOUBLE) AS {entry.stat}" for entry in entries)
+    """Each entry's value over the rows of the enclosing GROUP BY.
+
+    Rounded to 9 decimals: a sum of decimals depends on their order in its last digits, which would
+    split players who are tied (win probability comes to two decimals) differently in each build.
+    """
+    return ", ".join(f"round(CAST({entry.sql} AS DOUBLE), 9) AS {entry.stat}" for entry in entries)
 
 
 def player_season_card_select() -> SqlText:
