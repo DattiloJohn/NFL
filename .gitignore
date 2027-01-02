@@ -8,7 +8,8 @@ __pycache__/
 .idea/
 .DS_Store
 .env
-.claude/
+.claude/*
+!.claude/skills/
 
 # data, warehouse and generated dashboard files
 data/

@@ -8,6 +8,8 @@ Update it when a source, table, definition or command changes.
   touched, `python -m src.warehouse.warehouse --layers silver gold` then `--check` and `--validate`.
 - A statistic a season cannot supply is NULL, never 0.
 - Gold is whole-season: never a feature for a game of that season. Closing lines are benchmarks only.
+- Every warehouse table needs its key and references in `src/warehouse/contracts.py`; check the
+  database with `python -m src.warehouse.health` (the `warehouse-health` skill).
 - Every warehouse column needs a definition (`dashboards/nfl_definitions.py`) or the build fails.
 - **Tests:** while editing, run only the test files your change affects. Run the full suite once on the
   final state, before a commit or PR, and again if the code changes after that.

@@ -268,6 +268,7 @@ def build_games(connection: duckdb.DuckDBPyConnection) -> None:
     last_season = connection.execute("SELECT max(season) FROM bronze.nfl_games").fetchone()
     assert last_season is not None
     teams = pd.DataFrame([team.model_dump() for team in team_seasons(int(last_season[0]))])
+    teams["season"] = teams["season"].astype("int32")  # the type of every season it is joined to
     materialize_frame(connection, _build("silver.teams", ("bronze.nfl_games",)), teams)
     materialize_table(connection, _build("silver.games", ("bronze.nfl_games",)), games_select())
     materialize_table(
@@ -721,6 +722,8 @@ def build_plays(connection: duckdb.DuckDBPyConnection) -> None:
     columns = ", ".join(
         f'CASE WHEN season < {FIRST_AIR_YARDS_SEASON} THEN NULL ELSE "{column}" END AS "{column}"'
         if column in ("air_yards", "yards_after_catch", "cp", "cpoe")
+        else f"nullif({column}, '0') AS {column}"  # one 2000 conversion has no rusher
+        if column.endswith("_player_id")
         else f'"{column}"'
         for column in PLAY_COLUMNS
     )

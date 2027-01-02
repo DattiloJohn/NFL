@@ -1059,7 +1059,10 @@ def _load_detail_positions(connection: duckdb.DuckDBPyConnection) -> None:
 def percentile_sql(
     card: str, pool: str, name: str = "percentile", excluded: str = "direction, upto, level"
 ) -> SqlText:
-    """``card`` rows with each value's percentile among the qualified of its ``pool``."""
+    """``card`` rows with each value's percentile among the qualified of its ``pool``.
+
+    The three counts are frames of one window, so the rows are sorted once, not three times.
+    """
     return f"""
         SELECT * EXCLUDE ({excluded}),
                CASE WHEN pool_size > 0 THEN CAST(greatest(1, least(100, round(100 * CASE direction
@@ -1067,10 +1070,14 @@ def percentile_sql(
                     ELSE (upto - level / 2.0) / pool_size END))) AS INTEGER) END AS {name}
         FROM (
             SELECT *,
-                   count(*) FILTER (WHERE qualified) OVER (PARTITION BY {pool}) AS pool_size,
-                   count(*) FILTER (WHERE qualified) OVER (PARTITION BY {pool} ORDER BY value) AS upto,
-                   count(*) FILTER (WHERE qualified) OVER (PARTITION BY {pool}, value) AS level
+                   count(*) FILTER (WHERE qualified) OVER (ranked RANGE
+                       BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS pool_size,
+                   count(*) FILTER (WHERE qualified) OVER (ranked RANGE
+                       BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS upto,
+                   count(*) FILTER (WHERE qualified) OVER (ranked RANGE
+                       BETWEEN CURRENT ROW AND CURRENT ROW) AS level
             FROM ({card}) AS card
+            WINDOW ranked AS (PARTITION BY {pool} ORDER BY value)
         ) AS counted
     """
 

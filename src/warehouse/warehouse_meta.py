@@ -166,10 +166,18 @@ def record_build(connection: duckdb.DuckDBPyConnection, build: TableBuild) -> in
 def materialize_table(
     connection: duckdb.DuckDBPyConnection, build: TableBuild, select_sql: SqlText
 ) -> int:
-    """Create or replace ``build.table`` from ``select_sql``, record the build, log the size."""
+    """Create or replace ``build.table`` from ``select_sql`` with its primary key and record it.
+
+    Raises:
+        DataQualityError: If the rows break the key declared in :mod:`src.warehouse.contracts`.
+    """
+    # imported here because the contracts import the loaders, which import this module
+    from src.warehouse.keys import add_primary_key
+
     started_at = time.time()
     connection.execute(f"CREATE SCHEMA IF NOT EXISTS {build.table.split('.')[0]}")
     connection.execute(f"CREATE OR REPLACE TABLE {build.table} AS {select_sql}")
+    add_primary_key(connection, build.table)
     row_count = record_build(connection, build)
     logger.info(
         "  %-34s %11s rows  (%.1fs)", build.table, f"{row_count:,}", time.time() - started_at
