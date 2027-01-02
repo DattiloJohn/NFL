@@ -204,7 +204,7 @@ def theme_colors(template: str) -> list[tuple[str, ...]]:
 
 def test_links_buttons_and_sql_numbers_are_readable_in_every_theme() -> None:
     themes = theme_colors(TEMPLATE)
-    assert len(themes) == 21
+    assert len(themes) == 24
     for surface, wash, accent, on_accent, *sql in themes:
         assert min(contrast(accent, other) for other in (surface, wash, on_accent)) >= 4.5, accent
         assert min(contrast(color, wash) for color in sql) >= 4.5, (sql, wash)
